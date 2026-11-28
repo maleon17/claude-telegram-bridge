@@ -179,6 +179,24 @@ def main():
                             cwd=home / "workspace", env={"HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude-bridge")},
                             capture_output=True, text=True, check=True)
     assert json.loads(result.stdout)["sessions"][0]["preview"] == "hello world"
+    # real session shapes: Claude's own title wins; queue/system noise and greetings never become the name
+    rows = [
+        {"type": "queue-operation", "content": "queued noise"},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "привет"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "почини экспорт отчёта в PDF, он падает"}]}},
+        {"type": "last-prompt", "lastPrompt": "а на проде тоже упадёт?"},
+    ]
+    (project / "ccddeeff.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (project / "eeff0011.jsonl").write_text("".join(json.dumps(row) + "\n" for row in
+                                                    rows + [{"type": "ai-title", "aiTitle": "Экспорт PDF"}]))
+    result = subprocess.run([sys.executable, str(ROOT / "isolation/tools/list-sessions")],
+                            cwd=home / "workspace", env={"HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude-bridge")},
+                            capture_output=True, text=True, check=True)
+    previews = {item["id"]: item["preview"] for item in json.loads(result.stdout)["sessions"]}
+    assert previews["ccddeeff"].startswith("почини экспорт отчёта в PDF") and "\u21b3 а на проде" in previews["ccddeeff"], previews
+    assert previews["eeff0011"].startswith("Экспорт PDF \u21b3 а на проде"), previews
+    assert previews["aabbccdd"] == "hello world"
     claude = TMP / "claude"
     claude.write_text("#!/usr/bin/python3\nimport json\nprint(json.dumps({'type':'result','result':'Current session: 50% used\\nCurrent week: 20% used\\nsecret-token'}))\n")
     claude.chmod(0o755)

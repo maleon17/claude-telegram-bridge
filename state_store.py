@@ -561,6 +561,58 @@ def session_message_count(session_id, projects_dir=PROJECTS_DIR):
     return count
 
 
+def _clip(text, limit):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+
+def _user_text(event):
+    """Text a person typed in a user event; tool results, system wrappers and notifications are skipped."""
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = " ".join(block.get("text", "") for block in content
+                           if isinstance(block, dict) and block.get("type") == "text")
+    if not isinstance(content, str) or event.get("isMeta") or event.get("isSidechain"):
+        return ""
+    content = content.strip()
+    return "" if not content or content.startswith("<") else content
+
+
+def session_digest(lines):
+    """One-line description of a session: Claude's own title when it wrote one, else the first real question;
+    followed by the last thing the person asked. Returns (preview, messages)."""
+    title = ai_title = first = fallback = last = ""
+    messages = 0
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        kind = event.get("type")
+        if kind in ("user", "assistant"):
+            messages += 1
+        if kind == "custom-title" and event.get("customTitle"):
+            title = event["customTitle"]
+        elif kind == "ai-title" and event.get("aiTitle"):
+            ai_title = event["aiTitle"]
+        elif kind == "last-prompt" and isinstance(event.get("lastPrompt"), str):
+            last = event["lastPrompt"]
+        elif kind == "user":
+            text = _user_text(event)
+            if text and not first and len(text) >= 12:
+                first = text
+            if text and not fallback:
+                fallback = text
+        if not fallback and isinstance(event.get("content"), str) and event["content"].strip():
+            fallback = event["content"].strip()
+    head = title or ai_title or first or fallback
+    preview = _clip(head, 50)
+    if last and _clip(last, 30) != _clip(head, 30) and head:
+        preview += " \u21b3 " + _clip(last, 35)
+    return preview, messages
+
+
 def list_sessions(projects_dir=PROJECTS_DIR, limit=10):
     files = glob.glob(os.path.join(projects_dir, "*.jsonl"))
     files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
@@ -570,17 +622,9 @@ def list_sessions(projects_dir=PROJECTS_DIR, limit=10):
         mtime = time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
         preview = ""
         try:
-            with open(path) as f:
-                for line in f:
-                    try:
-                        d = json.loads(line)
-                    except Exception:
-                        continue
-                    content = d.get("content")
-                    if isinstance(content, str) and content.strip():
-                        preview = content.strip().replace("\n", " ")[:60]
-                        break
-        except Exception:
+            with open(path, encoding="utf-8") as f:
+                preview, _ = session_digest(f)
+        except (OSError, UnicodeError):
             pass
         out.append((sid, mtime, preview))
     return out
