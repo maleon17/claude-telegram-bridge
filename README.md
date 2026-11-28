@@ -32,7 +32,7 @@ eight characters of the current session ID, without fetching its title.
 - **Real sessions** — `/new`, `/sessions`, `/resume`; sessions survive restarts.
 - **Watch it work** — one message is edited live with Claude's current step and tool output; the answer arrives separately.
 - **Control from the phone** — model, effort, working folder and how much Claude may do without asking.
-- **Approve or deny** — in the stricter modes a risky action waits for your `/approve`.
+- **Approve or deny** — in the stricter modes a risky action waits for your decision: the bot shows the blocked command and three buttons (allow once, allow for the session, deny).
 - **Files both ways** — photos and documents go in; results come back as attachments.
 - **Voice messages** — transcribed locally with `faster-whisper` (optional).
 - **Several users, separate Claude homes** — each with their own Claude login, sessions and usage.
@@ -69,7 +69,7 @@ The installer checks your bot token with Telegram, asks for your Telegram ID and
 | `/model [model]` | Show or choose the model: full ID or a short name like `opus`, `sonnet`, `default` |
 | `/effort [level]` | Show or choose reasoning effort |
 | `/mode <mode>` | Choose a [permission mode](#permission-modes) |
-| `/approve` · `/approve session` · `/deny` | Allow one blocked action · allow for the rest of the session · refuse |
+| `/approve` · `/approve session` · `/deny` | Text fallback for the buttons under a blocked-action message: allow once · allow for the rest of the session · refuse |
 | `/workspace <path>` | Change the working folder |
 | `/language en\|ru\|uk\|kk\|de` | Interface and persona language for this chat |
 | `/voicelang uk\|ru\|en\|auto` | Language for voice-message transcription |
@@ -83,8 +83,8 @@ The installer checks your bot token with Telegram, asks for your Telegram ID and
 | Mode | Claude may… |
 |---|---|
 | `plan` | only read and plan — nothing is changed |
-| `default` | read freely; anything risky waits for `/approve` |
-| `acceptEdits` | edit files without asking; other risky actions wait for `/approve` |
+| `default` | read freely; anything risky waits for your approval |
+| `acceptEdits` | edit files without asking; other risky actions wait for your approval |
 | `bypass` | do anything without asking (`--dangerously-skip-permissions`) |
 
 `bypass` is convenient precisely because humans apparently enjoy giving autonomous software shell access at 2 AM. Use it only in trusted chats on a host you can afford to lose.

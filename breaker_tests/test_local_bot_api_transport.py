@@ -102,7 +102,7 @@ def main():
             },
             download_telegram_file=lambda *a, **k: "/tmp/x.txt",
             handle_onboarding=lambda *a, **k: False,
-            route_prompt=lambda chat_id, prompt, state: prompts.append((chat_id, prompt)),
+            route_prompt=lambda chat_id, prompt, state, **kw: prompts.append((chat_id, prompt)),
         ):
             bridge._process_message(message, {})
         assert sent[0][1] == "📥 Загружаю вложение…"
@@ -124,7 +124,7 @@ def main():
         send_message=lambda chat_id, text, *a, **k: sent.append(text) or {"ok": True},
         download_telegram_file=lambda *a, **k: (_ for _ in ()).throw(failure),
         handle_onboarding=lambda *a, **k: False,
-        route_prompt=lambda chat_id, prompt, state: prompts.append(prompt),
+        route_prompt=lambda chat_id, prompt, state, **kw: prompts.append(prompt),
     ):
         bridge._process_message(message, {})
     assert sent[1] == str(failure)

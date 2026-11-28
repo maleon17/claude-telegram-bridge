@@ -42,11 +42,9 @@ from tenant_delegate_exchange import process_tenant_delegate_queue
 from tenant_mcp_broker import process_tenant_mcp_queue
 from delegate_to_codex_mcp import codex_bridge_dir
 from state_store import (
-    _set_chat_language, clear_pending_prompt, get_account_status, get_pending_prompt,
+    _set_chat_language, get_account_status,
     get_voice_language, load_state,
-    pending_prompt_is_current,
     pop_pending_restart, pop_restart_request, set_pending_restart,
-    set_permission_mode,
 )
 from chat_process import (
     _chat_proc_idle_reaper_loop, _pending_delivery_watcher_loop, _shutdown_chat_processes,
@@ -55,7 +53,7 @@ from chat_process import (
 from handlers import (
     cancel_pending_batch, handle_callback_query, handle_command, handle_onboarding, handle_persona_reply,
     handle_whitelist_message, notify_stranger,
-    process_key_for_command, process_key_for_incoming, register_commands, route_prompt,
+    perform_permission_action, process_key_for_incoming, register_commands, route_prompt,
     spawn_turn, start_delegate_turn,
 )
 from telegram_api import (
@@ -680,6 +678,7 @@ def _process_message(msg, state):
     """Everything for one incoming message that may be slow (whitelist,
     commands, downloads, transcription, routing). Runs on the chat's intake
     worker thread, never on the getUpdates thread."""
+    received_at = time.monotonic()
     chat_id = msg["chat"]["id"]
     _set_chat_language(state, chat_id)
     user_id = msg.get("from", {}).get("id")
@@ -747,57 +746,25 @@ def _process_message(msg, state):
             return
 
         if cmd == "approve" and text.startswith(("/", ".")) and not forwarded:
-            target_key = process_key_for_command(chat_id, state)
-            pending = get_pending_prompt(state, target_key)
-            if not pending:
-                send_message(chat_id, t('bridge_process_message_3'))
-                return
-            if not pending_prompt_is_current(state, target_key):
-                clear_pending_prompt(state, target_key)
-                send_message(
-                    chat_id,
-                    t('bridge_process_message_4'),
-                )
-                return
             arg = text.partition(" ")[2].strip().lower()
-            if arg == "session":
-                set_permission_mode(state, target_key, "bypass")
-                send_message(chat_id, t('bridge_process_message_5'))
-                clear_pending_prompt(state, target_key)
-                spawn_turn(
-                    target_key,
-                    pending,
-                    state,
-                    output_chat_id=chat_id if target_key != chat_id else None,
-                    delegated=target_key != chat_id,
-                )
-            else:
-                send_message(chat_id, t('bridge_process_message_6'))
-                clear_pending_prompt(state, target_key)
-                spawn_turn(
-                    target_key,
-                    pending,
-                    state,
-                    force_permission_mode="bypass",
-                    output_chat_id=chat_id if target_key != chat_id else None,
-                    delegated=target_key != chat_id,
-                )
+            action = "s" if arg == "session" else "o"
+            result, _ = perform_permission_action(chat_id, state, action, received_at=received_at)
+            key = ({"done": "bridge_process_message_5" if action == "s" else "bridge_process_message_6",
+                    "stale": "bridge_process_message_4", "missing": "bridge_process_message_3"})[result]
+            send_message(chat_id, t(key))
             return
 
         if cmd == "deny" and text.startswith(("/", ".")) and not forwarded:
-            target_key = process_key_for_command(chat_id, state)
-            if get_pending_prompt(state, target_key):
-                clear_pending_prompt(state, target_key)
-                send_message(chat_id, t('bridge_process_message_7'))
-            else:
-                send_message(chat_id, t('bridge_process_message_8'))
+            result, _ = perform_permission_action(chat_id, state, "d")
+            send_message(chat_id, t('bridge_process_message_7' if result == "done" else 'bridge_process_message_8'))
             return
 
         if (
             not photo and not document and not voice and not video and text.startswith(("/", "."))
             and not forwarded
         ):
-            if handle_command(chat_id, text, state, offset=current_offset[0], from_id=user_id):
+            if handle_command(chat_id, text, state, offset=current_offset[0], from_id=user_id,
+                              received_at=received_at):
                 return
 
         attachment_note = ""
@@ -876,7 +843,7 @@ def _process_message(msg, state):
             target_key = process_key_for_incoming(chat_id, state)
             with pending_progress_lock:
                 pending_progress_msg_ids[target_key] = download_progress_msg_id
-        route_prompt(chat_id, prompt, state)
+        route_prompt(chat_id, prompt, state, received_at=received_at)
     except Exception:
         err = traceback.format_exc()[-1500:]
         print(err, flush=True)

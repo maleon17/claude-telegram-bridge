@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 
@@ -317,13 +318,16 @@ def set_workspace(state, chat_id, path):
         save_state(state)
 
 
-def set_pending_prompt(state, chat_id, prompt, session_id=None):
+def set_pending_prompt(state, chat_id, prompt, session_id=None, message_text=None):
     """Remember a denied prompt for /approve, bound to the session it ran in."""
     with state_lock:
         entry = _chat_state(state, chat_id)
         entry["pending_prompt"] = prompt
         entry["pending_prompt_session_id"] = session_id
+        entry["pending_prompt_id"] = secrets.token_hex(4)
+        entry["pending_prompt_message_text"] = message_text
         save_state(state)
+        return entry["pending_prompt_id"]
 
 
 def get_pending_prompt(state, chat_id):
@@ -346,6 +350,8 @@ def clear_pending_prompt(state, chat_id):
         if entry:
             entry.pop("pending_prompt", None)
             entry.pop("pending_prompt_session_id", None)
+            entry.pop("pending_prompt_id", None)
+            entry.pop("pending_prompt_message_text", None)
             save_state(state)
 
 

@@ -137,13 +137,15 @@ def tg_call(method, params=None, timeout=20):
     return result
 
 
-def send_message(chat_id, text, reply_to=None):
+def send_message(chat_id, text, reply_to=None, reply_markup=None):
     formatted = format_message(text)
     if len(formatted) > MAX_MSG_LEN:
-        return send_message_chunked(chat_id, text, reply_to)
+        return send_message_chunked(chat_id, text, reply_to, reply_markup)
     params = {"chat_id": chat_id, "text": formatted, "parse_mode": "MarkdownV2"}
     if reply_to:
         params["reply_to_message_id"] = reply_to
+    if reply_markup is not None:
+        params["reply_markup"] = reply_markup
     r = tg_call("sendMessage", params)
     if not r.get("ok") and not _tg_rate_limited(r):
         # Fall back to plain text if MarkdownV2 parsing rejected something.
@@ -153,7 +155,7 @@ def send_message(chat_id, text, reply_to=None):
     return r
 
 
-def send_message_chunked(chat_id, text, reply_to=None):
+def send_message_chunked(chat_id, text, reply_to=None, reply_markup=None):
     parts = []
     remaining = text
     while remaining:
@@ -166,9 +168,11 @@ def send_message_chunked(chat_id, text, reply_to=None):
         parts.append(remaining[:cut])
         remaining = remaining[cut:]
     last = None
-    for part in parts:
+    for index, part in enumerate(parts):
         formatted = format_message(part)
         params = {"chat_id": chat_id, "text": formatted, "parse_mode": "MarkdownV2"}
+        if index == len(parts) - 1 and reply_markup is not None:
+            params["reply_markup"] = reply_markup
         r = tg_call("sendMessage", params)
         if not r.get("ok") and not _tg_rate_limited(r):
             params["text"] = strip_mdv2(part)

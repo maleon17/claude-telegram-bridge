@@ -29,7 +29,8 @@ from state_store import (
     _set_chat_language, clear_pending_prompt, clear_session, delegate_key, fetch_account_limits,
     forget_isolated_ready, get_account_status, get_delegate_resume_selected, get_effort, get_language, get_model, get_pending_prompt, get_permission_mode,
     get_session, get_usage, get_voice_language, get_workspace, list_sessions, pop_delegate_request_id,
-    projects_dir_for,
+    pending_prompt_is_current,
+    projects_dir_for, save_state,
     request_restart, session_message_count, set_account_status, set_effort, set_model,
     set_delegate_request_id, set_delegate_resume_selected, set_pending_delegator, set_permission_mode, set_session,
     set_voice_language, set_workspace, set_language,
@@ -41,6 +42,8 @@ from telegram_api import (
     download_telegram_file, edit_message, send_document, send_message, send_typing, tg_call,
 )
 from telegram_format import format_message
+from telegram_format import escape_mdv2, strip_mdv2
+from runtime import state_lock
 
 MODEL_CATALOG = [
     {"id": "claude-fable-5", "name": "Fable 5", "family": "fable", "version": "5", "efforts": ("low", "medium", "high", "xhigh", "max")},
@@ -67,6 +70,7 @@ PERMISSION_MODES = ("bypass", "default", "acceptEdits", "plan")
 SESSION_PREFIX_RE = re.compile(r"[0-9a-f][0-9a-f-]{0,35}")
 
 pending_batch_output_chats = {}
+pending_batch_received = {}
 # A short retry keeps a debounce batch intact while the serial intake worker
 # is still downloading/transcribing a later message from this same chat.
 BATCH_RETRY_S = 0.2
@@ -189,6 +193,77 @@ def process_key_for_command(chat_id, state):
     ):
         return delegate_process
     return chat_id
+
+
+def perform_permission_action(chat_id, state, action, prompt_id=None, received_at=None):
+    """Consume one pending approval atomically for commands and callbacks."""
+    target_key = process_key_for_command(chat_id, state)
+    with state_lock:
+        entry = state.get(str(target_key), {})
+        pending = entry.get("pending_prompt")
+        if not pending or (prompt_id is not None and entry.get("pending_prompt_id") != prompt_id):
+            return "missing", None
+        if not pending_prompt_is_current(state, target_key):
+            for key in ("pending_prompt", "pending_prompt_session_id", "pending_prompt_id", "pending_prompt_message_text"):
+                entry.pop(key, None)
+            save_state(state)
+            return "stale", None
+        message_text = entry.get("pending_prompt_message_text")
+        if action == "s":
+            entry.pop("permission_mode", None)
+        for key in ("pending_prompt", "pending_prompt_session_id", "pending_prompt_id", "pending_prompt_message_text"):
+            entry.pop(key, None)
+        save_state(state)
+    if action != "d":
+        spawn_turn(
+            target_key, pending, state,
+            force_permission_mode="bypass" if action == "o" else None,
+            output_chat_id=chat_id if target_key != chat_id else None,
+            delegated=target_key != chat_id,
+            received_at=received_at,
+        )
+    return "done", message_text
+
+
+def _handle_permission_callback(cq, state):
+    message = cq.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    if chat_id is not None:
+        _set_chat_language(state, chat_id)
+    callback_id = cq["id"]
+    data = cq.get("data") or ""
+    match = re.fullmatch(r"perm:([osd]):([0-9a-f]{8})", data)
+    if not chat_id or not people.is_allowed((cq.get("from") or {}).get("id")):
+        answer_callback_query(callback_id, t('handlers_handle_callback_query_1'), show_alert=True)
+        return
+    if not match:
+        status, message_text = "missing", None
+    else:
+        status, message_text = perform_permission_action(
+            chat_id, state, match.group(1), match.group(2), received_at=time.monotonic(),
+        )
+    if status != "done":
+        answer_callback_query(callback_id, t('permission_stale'))
+        if message.get("message_id"):
+            tg_call("editMessageReplyMarkup", {
+                "chat_id": chat_id, "message_id": message["message_id"],
+                "reply_markup": {"inline_keyboard": []},
+            })
+        return
+    answer_callback_query(callback_id)
+    result_key = {"o": "permission_result_once", "s": "permission_result_session",
+                  "d": "permission_result_deny"}[match.group(1)]
+    original = message_text or escape_mdv2(message.get("text") or "")
+    params = {
+        "chat_id": chat_id, "message_id": message["message_id"],
+        "text": original + "\n\n" + escape_mdv2(t(result_key)),
+        "parse_mode": "MarkdownV2", "reply_markup": {"inline_keyboard": []},
+    }
+    response = tg_call("editMessageText", params)
+    if not response.get("ok") and "not modified" not in str(response.get("description", "")).lower() and response.get("error_code") != 429:
+        params["text"] = strip_mdv2(params["text"]).replace("```", "")
+        params.pop("parse_mode")
+        tg_call("editMessageText", params)
 
 
 def _delegate_error(chat_id, text, request_id=None):
@@ -1087,7 +1162,7 @@ def handle_persona_reply(chat_id, message):
     return True
 
 
-def handle_command(chat_id, text, state, offset=None, from_id=None):
+def handle_command(chat_id, text, state, offset=None, from_id=None, received_at=None):
     _set_chat_language(state, chat_id)
     cmd, _, arg = text.partition(" ")
     cmd = cmd.lower().strip().lstrip("/.")
@@ -1154,7 +1229,7 @@ def handle_command(chat_id, text, state, offset=None, from_id=None):
         # chat's persistent process -- see _chat_reader_loop's
         # "system"/"status" handling for how the result gets reported.
         cancel_pending_batch(chat_id)
-        spawn_turn(chat_id, "/compact", state)
+        spawn_turn(chat_id, "/compact", state, received_at=received_at)
         return True
 
     isolated = tenant_isolated(chat_id)
@@ -1602,7 +1677,7 @@ def register_commands(state=None):
 
 def _run_turn_thread(
     chat_id, prompt, state, force_permission_mode=None, output_chat_id=None, delegated=False,
-    extra_env=None,
+    extra_env=None, received_at=None,
 ):
     """dispatch_turn() now only ensures the chat's persistent process and
     writes the prompt to its stdin -- it returns almost immediately, long
@@ -1621,6 +1696,7 @@ def _run_turn_thread(
             output_chat_id=output_chat_id,
             delegated=delegated,
             extra_env=extra_env,
+            received_at=received_at,
         )
     except TenantUnavailable as exc:
         print(f"Tenant unavailable: {exc}", flush=True)
@@ -1651,7 +1727,7 @@ def _refuse_while_draining(output_chat_id, delegated):
 
 def spawn_turn(
     chat_id, prompt, state, force_permission_mode=None, output_chat_id=None, delegated=False,
-    extra_env=None,
+    extra_env=None, received_at=None,
 ):
     """Run a turn in the background so the poll loop stays responsive to
     /stop and other commands while `claude` is running. Returns True if the
@@ -1675,13 +1751,14 @@ def spawn_turn(
     _start_turn_thread(
         chat_id, prompt, state, force_permission_mode=force_permission_mode,
         output_chat_id=output_chat_id, delegated=delegated, extra_env=extra_env,
+        received_at=received_at,
     )
     return True
 
 
 def _start_turn_thread(
     chat_id, prompt, state, force_permission_mode=None, output_chat_id=None, delegated=False,
-    extra_env=None,
+    extra_env=None, received_at=None,
 ):
     threading.Thread(
         target=_run_turn_thread,
@@ -1691,6 +1768,7 @@ def _start_turn_thread(
             "output_chat_id": output_chat_id,
             "delegated": delegated,
             "extra_env": extra_env,
+            "received_at": received_at,
         },
         daemon=True,
     ).start()
@@ -1829,6 +1907,7 @@ def cancel_pending_batch(chat_id):
     with pending_batches_lock:
         timer = batch_timers.pop(chat_id, None)
         pending_batches.pop(chat_id, None)
+        pending_batch_received.pop(chat_id, None)
         pending_batch_output_chats.pop(chat_id, None)
         pending_batch_generations[chat_id] = pending_batch_generations.get(chat_id, 0) + 1
     if timer:
@@ -1861,6 +1940,7 @@ def _flush_pending_batch(chat_id, state, generation):
                 batch_timers[chat_id] = retry_timer
             else:
                 prompts = pending_batches.pop(chat_id, [])
+                received_at = pending_batch_received.pop(chat_id, None)
                 batch_timers.pop(chat_id, None)
                 output_chat_id = pending_batch_output_chats.pop(chat_id, None)
                 pending_batch_generations.pop(chat_id, None)
@@ -1887,10 +1967,12 @@ def _flush_pending_batch(chat_id, state, generation):
         if inject:
             dispatch_turn(
                 chat_id, combined, state, output_chat_id=output_chat_id, delegated=delegated,
+                received_at=received_at,
             )
         else:
             _start_turn_thread(
                 chat_id, combined, state, output_chat_id=output_chat_id, delegated=delegated,
+                received_at=received_at,
             )
     except Exception:
         if not inject:
@@ -1900,13 +1982,16 @@ def _flush_pending_batch(chat_id, state, generation):
         send_message(output_chat_id or chat_id, t('bridge_process_message_12', value0=err))
 
 
-def queue_prompt(chat_id, prompt, state, output_chat_id=None):
+def queue_prompt(chat_id, prompt, state, output_chat_id=None, received_at=None):
     with intake_lock:
         if draining.is_set():
             _refuse_while_draining(output_chat_id or chat_id, delegated=False)
             return False
         with pending_batches_lock:
             pending_batches.setdefault(chat_id, []).append(prompt)
+            if received_at is not None:
+                previous = pending_batch_received.get(chat_id)
+                pending_batch_received[chat_id] = min(previous, received_at) if previous is not None else received_at
             if output_chat_id is not None:
                 pending_batch_output_chats[chat_id] = output_chat_id
             generation = pending_batch_generations.get(chat_id, 0) + 1
@@ -1923,22 +2008,23 @@ def queue_prompt(chat_id, prompt, state, output_chat_id=None):
     return True
 
 
-def route_prompt(chat_id, prompt, state):
+def route_prompt(chat_id, prompt, state, received_at=None):
     process_key = process_key_for_incoming(chat_id, state)
     if process_key == chat_id:
-        queue_prompt(process_key, prompt, state)
+        queue_prompt(process_key, prompt, state, received_at=received_at)
     else:
-        queue_prompt(process_key, prompt, state, output_chat_id=chat_id)
+        queue_prompt(process_key, prompt, state, output_chat_id=chat_id, received_at=received_at)
 
 
 def dispatch_turn(
     chat_id, prompt, state, force_permission_mode=None, output_chat_id=None, delegated=False,
-    extra_env=None,
+    extra_env=None, received_at=None,
 ):
     """Write one prompt onto chat_id's persistent process. Non-blocking --
     see send_turn_to_chat_process's docstring. Delivery (final answer,
     attachments, denial handling via /approve|/approve session|/deny) all
     happens later, asynchronously, in _chat_reader_loop / _deliver_turn_result."""
+    received_at = received_at if received_at is not None else time.monotonic()
     telegram_chat_id = chat_id if output_chat_id is None else output_chat_id
     settings_chat_id = chat_id if delegated else telegram_chat_id
     send_typing(telegram_chat_id)
@@ -1963,6 +2049,7 @@ def dispatch_turn(
         workspace=workspace,
         config_dir=config_dir,
         output_chat_id=telegram_chat_id,
+        received_at=received_at,
         delegated=delegated,
         extra_env=extra_env,
     )
@@ -2383,6 +2470,9 @@ def handle_onboarding(chat_id, user_id, text, state, whitelist):
 
 def handle_callback_query(cq, state):
     data = cq.get("data")
+    if isinstance(data, str) and data.startswith("perm:"):
+        _handle_permission_callback(cq, state)
+        return
     if isinstance(data, str) and data.startswith("wl:"):
         _handle_whitelist_callback(cq, state)
         return

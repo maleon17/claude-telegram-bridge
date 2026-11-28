@@ -312,6 +312,7 @@ def _new_turn_accumulator(state, chat_id):
         # animation for free.
         "spinner_i": 0,
         "progress_lock": threading.Lock(),
+        "latency": None,
     }
 
 
@@ -352,6 +353,9 @@ def _flush_draft(chat_id, ts, force=False):
                 r = tg_call("sendMessage", {"chat_id": chat_id, "text": text})
             if r.get("ok"):
                 ts["progress_msg_id"] = r["result"]["message_id"]
+                timing = ts.get("latency")
+                if timing and timing.get("card") is None:
+                    timing["card"] = time.monotonic()
         else:
             params = {
                 "chat_id": chat_id, "message_id": ts["progress_msg_id"],
@@ -363,7 +367,11 @@ def _flush_draft(chat_id, ts, force=False):
                 if "not modified" not in desc and r.get("error_code") != 429:
                     params["text"] = strip_mdv2(text).replace("```", "")
                     params.pop("parse_mode", None)
-                    tg_call("editMessageText", params)
+                    r = tg_call("editMessageText", params)
+            if r.get("ok") or "not modified" in str(r.get("description", "")).lower():
+                timing = ts.get("latency")
+                if timing and timing.get("card") is None:
+                    timing["card"] = time.monotonic()
         ts["last_draft_edit"] = now
 
 
@@ -386,6 +394,59 @@ def _compact_draft_watchdog(chat_id, ts, language="ru"):
             return
 
 
+def _blocked_message(denials):
+    """Build one bounded MarkdownV2 message containing readable denied inputs."""
+    lines = [escape_mdv2(t('chat_process_deliver_turn_result_6').replace('**', ''))]
+    def wire_length(value):
+        return len(value.encode("utf-16-le")) // 2
+    for denial in denials[:10]:
+        name = str(denial.get("tool_name") or "?")[:80]
+        tool_input = denial.get("tool_input") or {}
+        if name == "Bash" and isinstance(tool_input, dict):
+            content = str(tool_input.get("command") or "")
+            limit = 1200
+        else:
+            content = json.dumps(tool_input, ensure_ascii=False, indent=2)
+            limit = 600
+        original_length = len(content)
+        preview = content[:limit]
+        truncated = original_length > limit
+        # Keep room for the escaped code and the closing fence. A long list
+        # of denials must still fit Telegram's 4096-character text limit.
+        remaining = 4000 - wire_length("\n\n".join(lines)) - wire_length(escape_mdv2(name)) - 16
+        if remaining < 80:
+            break
+        while preview:
+            displayed = preview + ("\n" + t('permission_truncated', value0=original_length) if truncated else "")
+            if wire_length(mdv2_fenced_code(displayed)) <= remaining:
+                break
+            preview = preview[:-40]
+            truncated = True
+        if not preview:
+            break
+        lines.append(escape_mdv2(name) + "\n" + mdv2_fenced_code(displayed))
+    return "\n\n".join(lines)
+
+
+def _log_turn_latency(chat_id, ts):
+    timing = ts.get("latency")
+    if not timing or timing.get("logged"):
+        return
+    timing["logged"] = True
+    write = timing["write"]
+    def milliseconds(value):
+        return str(round((value - write) * 1000)) if value is not None else "-"
+    recv = timing.get("recv")
+    recv_to_write = str(round((write - recv) * 1000)) if recv is not None else "-"
+    print(
+        f"turn-latency chat={chat_id} recv_to_write={recv_to_write} "
+        f"write_to_first_event={milliseconds(timing.get('event'))} "
+        f"write_to_first_delta={milliseconds(timing.get('delta'))} "
+        f"write_to_card={milliseconds(timing.get('card'))} "
+        f"process_age={timing['process_age']:.3f}", flush=True,
+    )
+
+
 def _deliver_turn_result(
     chat_id, state, ts, prompt, proc, stopped=False, output_chat_id=None, delegated=False,
 ):
@@ -396,6 +457,7 @@ def _deliver_turn_result(
     background task finishing on its own, is delivered from
     _chat_reader_loop, not from whoever originally called dispatch_turn."""
     telegram_chat_id = chat_id if output_chat_id is None else output_chat_id
+    _log_turn_latency(chat_id, ts)
     _set_chat_language(state, telegram_chat_id)
     # Late draft refreshes (compaction watchdog, stream deltas) must not
     # overwrite the progress message once it becomes the final answer.
@@ -545,15 +607,23 @@ def _deliver_turn_result(
         # leave (or clear) an approval request in the session that replaced it.
         return
     if ts["denials"] and prompt:
-        set_pending_prompt(state, chat_id, prompt, session_id=get_session(state, chat_id))
-        lines = [t('chat_process_deliver_turn_result_6')]
-        for d in ts["denials"][:10]:
-            lines.append(f"`{d.get('tool_name', '?')}`  {json.dumps(d.get('tool_input', {}), ensure_ascii=False)[:150]}")
-        lines.append("")
-        lines.append(t('chat_process_deliver_turn_result_7'))
-        lines.append(t('chat_process_deliver_turn_result_8'))
-        lines.append(t('chat_process_deliver_turn_result_9'))
-        send_message(telegram_chat_id, "\n".join(lines))
+        blocked_text = _blocked_message(ts["denials"])
+        prompt_id = set_pending_prompt(
+            state, chat_id, prompt, session_id=get_session(state, chat_id),
+            message_text=blocked_text,
+        )
+        markup = {"inline_keyboard": [
+            [{"text": t('chat_process_deliver_turn_result_7'), "callback_data": f"perm:o:{prompt_id}"},
+             {"text": t('chat_process_deliver_turn_result_9'), "callback_data": f"perm:d:{prompt_id}"}],
+            [{"text": t('chat_process_deliver_turn_result_8'), "callback_data": f"perm:s:{prompt_id}"}],
+        ]}
+        params = {"chat_id": telegram_chat_id, "text": blocked_text,
+                  "parse_mode": "MarkdownV2", "reply_markup": markup}
+        response = tg_call("sendMessage", params)
+        if not response.get("ok") and response.get("error_code") != 429:
+            params["text"] = strip_mdv2(blocked_text).replace("```", "")
+            params.pop("parse_mode")
+            tg_call("sendMessage", params)
     else:
         clear_pending_prompt(state, chat_id)
 
@@ -610,6 +680,11 @@ def _chat_reader_loop(chat_id, state, record):
             raw_line = raw_line.strip()
             if not raw_line:
                 continue
+            timing = record.get("turn_latency")
+            if timing and timing.get("event") is None:
+                timing["event"] = time.monotonic()
+            if ts["latency"] is None and timing:
+                ts["latency"] = timing
             try:
                 d = json.loads(raw_line)
             except Exception:
@@ -686,6 +761,8 @@ def _chat_reader_loop(chat_id, state, record):
             if event_type == "stream_event":
                 ev = d.get("event", {})
                 if ev.get("type") == "content_block_delta":
+                    if timing and timing.get("delta") is None:
+                        timing["delta"] = time.monotonic()
                     _flush_draft(telegram_chat_id, ts)
                 continue
 
@@ -806,6 +883,7 @@ def _chat_reader_loop(chat_id, state, record):
                 with record["write_lock"]:
                     prompt = record["original_prompt"]
                     record["original_prompt"] = None
+                    record["turn_latency"] = None
                 try:
                     _deliver_turn_result(
                         chat_id,
@@ -836,6 +914,8 @@ def _chat_reader_loop(chat_id, state, record):
         with record["write_lock"]:
             original_prompt = record["original_prompt"]
             record["original_prompt"] = None
+            if ts["latency"] is None:
+                ts["latency"] = record.get("turn_latency")
         if original_prompt is not None:
             # Process ended (killed via /stop, torn down for a settings
             # change, or crashed) while a turn was genuinely in flight --
@@ -847,6 +927,7 @@ def _chat_reader_loop(chat_id, state, record):
                 with chat_procs_lock:
                     active = chat_procs.get(chat_id, {}).get("proc") is proc
                 if tenant_isolated(telegram_chat_id) and active and proc.poll() not in (None, 0):
+                    _log_turn_latency(chat_id, ts)
                     print(f"Tenant process exited for {chat_id}: {proc.returncode}", flush=True)
                     message = t('tenant_unavailable')
                     send_message(telegram_chat_id, message)
@@ -931,6 +1012,7 @@ def _start_chat_process(
         "proc": proc,
         "signature": _chat_process_signature(model, effort, permission_mode, workspace, config_dir),
         "last_activity": time.time(),
+        "started_monotonic": time.monotonic(),
         "original_prompt": None,
         "write_lock": threading.Lock(),
         "telegram_chat_id": telegram_chat_id,
@@ -1028,7 +1110,7 @@ def _ensure_chat_process(
 
 def send_turn_to_chat_process(
     chat_id, prompt, state, model=None, effort=None, permission_mode=None, workspace=None, config_dir=None,
-    output_chat_id=None, delegated=False, extra_env=None,
+    output_chat_id=None, delegated=False, extra_env=None, received_at=None,
 ):
     """Non-blocking: ensures chat_id's persistent process is up (spawning
     or respawning it if needed) and writes `prompt` onto its stdin as one
@@ -1061,10 +1143,19 @@ def send_turn_to_chat_process(
         # Mid-turn user messages are injected into the live turn too, but
         # denial/retry and interrupted-turn UX must stay tied to the prompt
         # that STARTED that turn, not whichever injection happened last.
-        if record["original_prompt"] is None:
+        new_turn = record["original_prompt"] is None
+        if new_turn:
             record["original_prompt"] = prompt
         record["last_activity"] = time.time()
-        record["proc"].stdin.write(json.dumps(msg) + "\n")
+        encoded = json.dumps(msg) + "\n"
+        if new_turn:
+            write_at = time.monotonic()
+            record["turn_latency"] = {
+                "recv": received_at, "write": write_at, "event": None,
+                "delta": None, "card": None,
+                "process_age": write_at - record["started_monotonic"],
+            }
+        record["proc"].stdin.write(encoded)
         record["proc"].stdin.flush()
     record_title_turn(state, chat_id)
 
