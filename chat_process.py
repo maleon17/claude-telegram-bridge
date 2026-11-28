@@ -14,11 +14,12 @@ from runtime import (
     STATE_INSTANCE_NAME, THINKING_SPINNER_FRAMES, WORKDIR, busy_chats, chat_procs,
     chat_procs_lock, claude_env, pending_progress_lock, pending_progress_msg_ids,
     tenant_target, tenant_isolated, tenant_run_argv, tenant_file_outbox,
+    session_title_prompt_path, SESSION_TITLE_NOTE,
 )
 from state_store import (
     _set_chat_language, add_usage, clear_pending_prompt, get_pending_delegator, get_session,
     pending_deliveries, pop_delegate_request_id, reset_cost_warning_baseline,
-    set_pending_delegator,
+    record_title_turn, set_pending_delegator, title_reminder_for_next_turn,
     set_pending_delivery, set_pending_prompt, set_session,
 )
 from telegram_api import (
@@ -234,6 +235,8 @@ def _format_turn_footer(state, chat_id, ts, preserve_current_session=False):
     conversation, separate from `session_id` below, which is whatever
     this delegated task itself ended up using."""
     parts = []
+    session_id = ts.get("current_session_id")
+    prior_session_id = get_pending_delegator(state, chat_id)
     usage = ts.get("last_usage")
     if usage:
         token_parts = []
@@ -242,9 +245,10 @@ def _format_turn_footer(state, chat_id, ts, preserve_current_session=False):
             if key in usage:
                 token_parts.append(f"{label}: {usage[key]}")
         if token_parts:
-            parts.append(t('chat_process_format_turn_footer_1', value0=', '.join(token_parts)))
-    session_id = ts.get("current_session_id")
-    prior_session_id = get_pending_delegator(state, chat_id)
+            line = t('chat_process_format_turn_footer_1', value0=', '.join(token_parts))
+            if session_id and prior_session_id is None:
+                line += " · " + t('chat_process_format_turn_footer_session', value0=session_id[:8])
+            parts.append(line)
     if prior_session_id is not None and session_id:
         if prior_session_id:
             parts.append(
@@ -446,7 +450,7 @@ def _deliver_turn_result(
         # its reader was draining the old stdout. That stale result must
         # not restore the session the command just replaced.
         if is_current_proc:
-            set_session(state, chat_id, ts["current_session_id"])
+            set_session(state, chat_id, ts["current_session_id"], adopt_new=True)
 
     if stopped:
         # This path fires whenever the persistent process ends with a turn
@@ -909,7 +913,8 @@ def _start_chat_process(
         process_cwd = "/"
         process_env = {"PATH": "/usr/bin:/bin"}
     else:
-        argv = args
+        argv = [args[0], "--append-system-prompt-file",
+                session_title_prompt_path(chat_id), *args[1:]]
         process_cwd = workspace or WORKDIR
         process_env = claude_env(config_dir, telegram_chat_id, extra_env=extra_env)
     proc = subprocess.Popen(
@@ -1048,7 +1053,10 @@ def send_turn_to_chat_process(
         delegated=delegated,
         extra_env=extra_env,
     )
-    msg = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+    content = [{"type": "text", "text": prompt}]
+    if title_reminder_for_next_turn(state, chat_id):
+        content.append({"type": "text", "text": SESSION_TITLE_NOTE})
+    msg = {"type": "user", "message": {"role": "user", "content": content}}
     with record["write_lock"]:
         # Mid-turn user messages are injected into the live turn too, but
         # denial/retry and interrupted-turn UX must stay tied to the prompt
@@ -1058,6 +1066,7 @@ def send_turn_to_chat_process(
         record["last_activity"] = time.time()
         record["proc"].stdin.write(json.dumps(msg) + "\n")
         record["proc"].stdin.flush()
+    record_title_turn(state, chat_id)
 
 
 def _chat_proc_idle_reaper_loop():

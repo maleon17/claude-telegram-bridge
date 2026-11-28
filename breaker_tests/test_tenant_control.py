@@ -64,11 +64,18 @@ def main():
             assert argv[-7:] == ["claude", "--append-system-prompt-file",
                                  str(exchange / "persona.md"), "--mcp-config",
                                  str(exchange / "mcp.json"), "--strict-mcp-config", "-p"]
-            staged = runtime.with_isolation_note(persona.read_text(encoding="utf-8")).encode("utf-8")
+            staged = runtime.with_session_title_guidance(
+                runtime.with_isolation_note(persona.read_text(encoding="utf-8"))
+            ).encode("utf-8")
             assert (exchange / "persona.md").read_bytes() == staged
+            assert staged.decode().count(runtime.SESSION_TITLE_MARKER) == 1
+            assert runtime.SESSION_TITLE_MARKER not in persona.read_text(encoding="utf-8")
             assert runtime.ISOLATION_NOTE.encode() in staged and b"sudo" in staged
             assert runtime.ISOLATION_NOTE not in persona.read_text(encoding="utf-8")  # the stored persona is untouched
             assert runtime.with_isolation_note(staged.decode()) == staged.decode()  # idempotent
+            runtime.stage_tenant_control(tenant)
+            assert (exchange / "persona.md").read_bytes() == staged
+            assert runtime.SESSION_TITLE_REMINDER not in staged.decode()  # the reminder never enters the system prompt
             assert mode(exchange / "persona.md") == 0o644
             mcp = Path(runtime.tenant_mcp_path(tenant))
             assert mode(mcp) == 0o600 and mode(exchange / "mcp.json") == 0o644

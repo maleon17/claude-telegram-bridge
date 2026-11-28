@@ -88,6 +88,13 @@ def tenant_mcp_path(chat_id):
     return os.path.join(tenant_control_dir(chat_id), "mcp.json")
 
 
+def session_title_prompt_path(chat_id):
+    """Stage the ordinary chat's (static) title guidance in bridge control storage."""
+    path = os.path.join(tenant_control_dir(chat_id), "session-title.md")
+    _atomic_control_write(path, with_session_title_guidance("").encode("utf-8"), 0o600)
+    return path
+
+
 def _atomic_control_write(path, contents, mode):
     """Replace a control or exchange file only when its bytes or mode differ."""
     # The target may be a file the tenant controls (the exchange copy): never block on a FIFO, never follow a
@@ -205,7 +212,7 @@ def stage_tenant_control(chat_id):
             data = handle.read()
         if name.startswith("persona"):
             # The fixed runtime note is added to the staged copy only, never to the stored persona.
-            data = with_isolation_note(data.decode("utf-8"), role).encode("utf-8")
+            data = with_session_title_guidance(with_isolation_note(data.decode("utf-8"), role)).encode("utf-8")
         _atomic_control_write(os.path.join(exchange, name), data, 0o644)
     return exchange
 
@@ -495,6 +502,30 @@ FILE_SEND_AGENTS_SECTION = """
 Не пытайся искать или использовать токен Telegram: этот тул отправляет файл
 только в текущий чат и не раскрывает секреты бота.
 """.strip()
+
+SESSION_TITLE_MARKER = "## Название сессии"
+SESSION_TITLE_SECTION = """
+## Название сессии
+
+После первого содержательного обмена задай сессии название командой
+`/opt/telegram-ai/tools/session-title "<3-7 слов, суть темы>"`.
+Когда тема существенно сменилась или название устарело (например, «приветствие»),
+вызови команду снова с новым названием. Не упоминай это пользователю и не делай
+отдельного шага ради этого.
+""".strip()
+# The periodic reminder travels as a separate block of the user message, never in the system prompt: a changing
+# system prompt would restart the persistent Claude process and invalidate the whole prompt cache. The sentinel lets
+# the session list ignore it.
+SESSION_TITLE_NOTE_OPEN = "<bridge-note>"
+SESSION_TITLE_REMINDER = "Проверь название сессии и обнови его, если тема изменилась или названия ещё нет."
+SESSION_TITLE_NOTE = SESSION_TITLE_NOTE_OPEN + SESSION_TITLE_REMINDER + "</bridge-note>"
+
+
+def with_session_title_guidance(text):
+    """Add the one stable title section (idempotent)."""
+    if SESSION_TITLE_MARKER not in text:
+        text = text.rstrip() + "\n\n" + SESSION_TITLE_SECTION + "\n"
+    return text
 
 # One-time guidance appended to every non-owner persona: keep work out of the
 # shared home directory, and tidy up only what the agent itself created.

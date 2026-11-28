@@ -19,7 +19,8 @@ def _user_text(event):
     content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, list):
         content = " ".join(block.get("text", "") for block in content
-                           if isinstance(block, dict) and block.get("type") == "text")
+                           if isinstance(block, dict) and block.get("type") == "text"
+                           and not str(block.get("text", "")).startswith("<bridge-note>"))
     if not isinstance(content, str) or event.get("isMeta") or event.get("isSidechain"):
         return ""
     content = content.strip()
@@ -44,7 +45,7 @@ def session_digest(lines):
         elif kind == "ai-title" and event.get("aiTitle"):
             ai_title = event["aiTitle"]
         elif kind == "last-prompt" and isinstance(event.get("lastPrompt"), str):
-            last = event["lastPrompt"]
+            last = event["lastPrompt"].split("<bridge-note>")[0]
         elif kind == "user":
             text = _user_text(event)
             if text and not first and len(text) >= 12:

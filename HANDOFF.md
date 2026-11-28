@@ -117,6 +117,16 @@ process, not independently runnable components.
    `systemctl restart` also works but kills the in-flight reply (the session
    resumes fine on the next message via `--resume`).
 
+## Session titles
+
+Claude can append an `ai-title` event with `/opt/telegram-ai/tools/session-title "<title>"`
+from its tenant workspace. The tool is shipped in `isolation/tools/session-title`;
+installing it under `/opt/telegram-ai/tools/` is a separate operator step. The
+bridge adds title guidance to every turn's system prompt and a reminder on the
+second and every tenth turn of a session. `/sessions` prefers a custom title,
+then the latest AI title. Each reply's token footer includes the session ID's
+first eight characters; titles are not fetched for the footer.
+
 ## Self-modification and persona
 
 Nothing the bridge injects overrides Claude Code's own system prompt. Each

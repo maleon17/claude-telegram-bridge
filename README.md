@@ -21,6 +21,12 @@ You write to a bot; Claude Code works on the machine where your projects live â€
 
 Each chat keeps one long-lived Claude Code process, so a conversation is a real, resumable session rather than a string of separate requests.
 
+Claude can name and rename a session with the bundled `isolation/tools/session-title`
+tool when an operator installs it at `/opt/telegram-ai/tools/session-title`. The
+bridge reminds Claude on the second and every tenth turn; `/sessions` shows the
+latest AI title unless a custom title exists. The token footer shows the first
+eight characters of the current session ID, without fetching its title.
+
 ## What you get
 
 - **Real sessions** â€” `/new`, `/sessions`, `/resume`; sessions survive restarts.

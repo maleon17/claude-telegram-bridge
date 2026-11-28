@@ -73,7 +73,9 @@ def main():
             patch.object(chat_process.threading, "Thread", FakeThread):
         chat_process._start_chat_process(tenant, None, None, None, "/tmp", "/tmp/config", None, {})
         argv, kwargs = calls.pop()
-        assert argv == [chat_process.CLAUDE_BIN, "-p", "--input-format=stream-json",
+        assert argv == [chat_process.CLAUDE_BIN, "--append-system-prompt-file",
+                        str(TMP / "control" / tenant / "session-title.md"),
+                        "-p", "--input-format=stream-json",
                         "--output-format=stream-json", "--include-partial-messages",
                         "--verbose", "--dangerously-skip-permissions"]
         assert kwargs["cwd"] == "/tmp"

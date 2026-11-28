@@ -13,6 +13,7 @@ _TMP = tempfile.mkdtemp(prefix="breaker_model_effort_")
 os.environ["TELEGRAM_BOT_TOKEN"] = "000000:FAKE-NOT-A-REAL-TOKEN-xxxxxxxxxxxxxxxxxxxxxxx"
 os.environ["OWNER_ID"] = "1000000001"
 os.environ["BRIDGE_STATE_FILE"] = os.path.join(_TMP, "state.json")
+os.environ["BRIDGE_TENANT_CONTROL_DIR"] = os.path.join(_TMP, "control")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import chat_process  # noqa: E402
@@ -106,13 +107,13 @@ def test_start_process_passes_effort_flag():
     chat_process.threading.Thread = FakeThread
     try:
         chat_process._start_chat_process(
-            "test-effort-process", "claude-opus-5", "xhigh", None, "/tmp",
+            "1000000002", "claude-opus-5", "xhigh", None, "/tmp",
             "/tmp/config", "session-id", {},
         )
     finally:
         chat_process.subprocess.Popen = original_popen
         chat_process.threading.Thread = original_thread
-        chat_process.chat_procs.pop("test-effort-process", None)
+        chat_process.chat_procs.pop("1000000002", None)
     assert "--effort=xhigh" in calls[0]
     assert "--model=claude-opus-5" in calls[0]
     assert "--resume=session-id" in calls[0]

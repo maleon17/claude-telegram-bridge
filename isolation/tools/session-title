@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Append one Claude ai-title event to the current tenant session."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import unicodedata
+
+
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("title")
+    parser.add_argument("--session")
+    args = parser.parse_args()
+
+    session_id = args.session if args.session is not None else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not UUID_RE.fullmatch(session_id):
+        parser.error("session id must be a UUID")
+    if any(unicodedata.category(char) == "Cc" for char in args.title):
+        parser.error("title must not contain control characters")
+    title = " ".join(args.title.split())
+    if not 1 <= len(title) <= 80:
+        parser.error("title must contain 1 to 80 characters")
+
+    if not os.environ.get("CLAUDE_CONFIG_DIR"):
+        parser.error("CLAUDE_CONFIG_DIR is required")
+    # The session file sits in the project directory of the cwd Claude was STARTED in; a shell that has since
+    # changed directory must still find it, so look in every project directory (the UUID is validated above and no
+    # link is followed at either level).
+    projects = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects"
+    flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_NOFOLLOW
+    try:
+        candidates = [entry.path for entry in os.scandir(projects) if entry.is_dir(follow_symlinks=False)]
+    except OSError as exc:
+        parser.error(f"cannot read projects: {exc.strerror}")
+    line = (json.dumps({"type": "ai-title", "aiTitle": title, "sessionId": session_id},
+                       ensure_ascii=False) + "\n").encode("utf-8")
+    for directory in sorted(candidates):
+        path = os.path.join(directory, f"{session_id}.jsonl")
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            parser.error(f"cannot open session: {exc.strerror}")
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                parser.error("session is not a regular file")
+            if os.write(fd, line) != len(line):
+                parser.error("could not append a complete title event")
+        finally:
+            os.close(fd)
+        break
+    else:
+        parser.error("session not found")
+    print(json.dumps({"ok": True, "title": title}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -66,9 +66,18 @@ def get_session(state, chat_id):
     return state.get(str(chat_id), {}).get("session_id")
 
 
-def set_session(state, chat_id, session_id):
+def set_session(state, chat_id, session_id, adopt_new=False):
     with state_lock:
         entry = _chat_state(state, chat_id)
+        previous = entry.get("session_id")
+        if session_id != previous:
+            if (adopt_new and previous is None and entry.get("title_turn_count", 0)
+                    and entry.get("title_turn_session_id") is None):
+                # The first reply gives a new session its UUID after its first turn.
+                entry["title_turn_session_id"] = session_id
+            else:
+                entry["title_turn_session_id"] = session_id
+                entry["title_turn_count"] = 0
         entry["session_id"] = session_id
         entry["updated_at"] = time.time()
         save_state(state)
@@ -101,7 +110,28 @@ def clear_session(state, chat_id):
         entry = state.get(str(chat_id))
         if entry:
             entry.pop("session_id", None)
+            entry.pop("title_turn_session_id", None)
+            entry.pop("title_turn_count", None)
             save_state(state)
+
+
+def title_reminder_for_next_turn(state, chat_id):
+    entry = state.get(str(chat_id), {})
+    count = entry.get("title_turn_count", 0) if entry.get("title_turn_session_id") == entry.get("session_id") else 0
+    next_turn = count + 1
+    return next_turn == 2 or next_turn % 10 == 0
+
+
+def record_title_turn(state, chat_id):
+    """Count only a user turn successfully written to Claude."""
+    with state_lock:
+        entry = _chat_state(state, chat_id)
+        session_id = entry.get("session_id")
+        if entry.get("title_turn_session_id") != session_id:
+            entry["title_turn_session_id"] = session_id
+            entry["title_turn_count"] = 0
+        entry["title_turn_count"] = entry.get("title_turn_count", 0) + 1
+        save_state(state)
 
 
 def _empty_usage():
@@ -572,7 +602,8 @@ def _user_text(event):
     content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, list):
         content = " ".join(block.get("text", "") for block in content
-                           if isinstance(block, dict) and block.get("type") == "text")
+                           if isinstance(block, dict) and block.get("type") == "text"
+                           and not str(block.get("text", "")).startswith("<bridge-note>"))
     if not isinstance(content, str) or event.get("isMeta") or event.get("isSidechain"):
         return ""
     content = content.strip()
@@ -597,7 +628,7 @@ def session_digest(lines):
         elif kind == "ai-title" and event.get("aiTitle"):
             ai_title = event["aiTitle"]
         elif kind == "last-prompt" and isinstance(event.get("lastPrompt"), str):
-            last = event["lastPrompt"]
+            last = event["lastPrompt"].split("<bridge-note>")[0]
         elif kind == "user":
             text = _user_text(event)
             if text and not first and len(text) >= 12:
