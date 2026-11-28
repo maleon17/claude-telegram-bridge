@@ -209,12 +209,42 @@ def main():
         with patch.object(handlers, "send_whitelist_prompt", side_effect=lambda value: prompts.append(value)):
             assert handlers.handle_onboarding(int(stranger), int(stranger), "hello", {}, None)
         assert prompts == [int(stranger)]
-        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}})
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}})
         before = len(sent)
         handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}})
         assert len(sent) == before
         handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
         assert people.is_rejected(stranger)
+        # the rejection keeps who it was, and the Rejected tab shows it
+        record = people.load()["people"][stranger]
+        assert record["note"] == "New" and record["username"] == "new_one" and not record["enabled"]
+        assert [value for value, _ in people.rejected()] == [stranger]
+        handlers.handle_callback_query(callback("wl:rj"), state)
+        shown = sent[-1][1]
+        labels = [b["text"] for row in shown["reply_markup"]["inline_keyboard"] for b in row]
+        assert any("New (@new_one)" in label and label.startswith("\u26D4") for label in labels), labels
+        handlers.handle_callback_query(callback(f"wl:rp:{stranger}"), state)
+        screen = sent[-1][1]
+        assert "New (@new_one)" in screen["text"] and "отклонён до" in screen["text"]
+        assert [b["callback_data"] for row in screen["reply_markup"]["inline_keyboard"] for b in row] == [
+            f"wl:r:{stranger}:m", f"wl:r:{stranger}:a", f"wl:ru:{stranger}", "wl:rj"]
+        assert all(len(b["callback_data"].encode()) <= 64 for row in screen["reply_markup"]["inline_keyboard"] for b in row)
+        # lifting the rejection removes the record, so the person is reported to the owner again
+        handlers.handle_callback_query(callback(f"wl:ru:{stranger}"), state)
+        assert stranger not in people.load()["people"] and not people.is_rejected(stranger)
+        assert stranger not in handlers._stranger_notified
+        handlers.handle_callback_query(callback("wl:rj"), state)
+        assert "Отклонённых запросов нет" in sent[-1][1]["text"]
+        # accepting straight from the tab keeps the name and username
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}})
+        handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
+        handlers.handle_callback_query(callback(f"wl:r:{stranger}:m"), state)
+        accepted = people.load()["people"][stranger]
+        assert accepted["enabled"] and accepted["note"] == "New" and accepted["username"] == "new_one"
+        assert people.rejected() == [] and people.is_allowed(stranger)
+        people.remove(stranger)
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}})
+        handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
         prompts = []
         with patch.object(handlers, "send_whitelist_prompt", side_effect=lambda value: prompts.append(value)):
             assert handlers.handle_onboarding(int(stranger), int(stranger), "hello", {}, None)

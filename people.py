@@ -157,7 +157,12 @@ def add(value, added_by, note=""):
     def change(data):
         if data["people"].get(value, {}).get("enabled") is True:
             return False
-        data["people"][value] = {"added": _stamp(), "added_by": str(added_by), "note": str(note), "enabled": True, "rejected_until": None}
+        previous = data["people"].get(value, {})
+        record = {"added": _stamp(), "added_by": str(added_by), "note": str(note) or previous.get("note", ""),
+                  "enabled": True, "rejected_until": None}
+        if previous.get("username"):
+            record["username"] = previous["username"]
+        data["people"][value] = record
         return True
     return _mutate(change)
 
@@ -192,7 +197,7 @@ def set_profile(value, name="", username=""):
         record = load()["people"].get(value)
     except (ValueError, AttributeError, TypeError):
         return False
-    if record is None or not record.get("enabled"):
+    if record is None or not (record.get("enabled") or record.get("rejected_until")):
         return False
     new_note = record.get("note") or name
     new_user = username or record.get("username", "")
@@ -211,15 +216,56 @@ def set_profile(value, name="", username=""):
     return True
 
 
-def reject(value, days=30):
+def reject(value, days=30, name="", username=""):
     if not _valid_id(value):
         raise ValueError("invalid Telegram ID")
     until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+    name = str(name or "").strip()
+    username = str(username or "").strip().lstrip("@")
+    if username and not re.fullmatch(r"[A-Za-z0-9_]{3,64}", username):
+        username = ""
     def change(data):
         record = data["people"].setdefault(str(value), {"added": _stamp(), "added_by": _owner(), "note": "", "enabled": False, "rejected_until": None})
         record["enabled"] = False
         record["rejected_until"] = until
+        if name and not record.get("note"):
+            record["note"] = name
+        if username:
+            record["username"] = username
     _mutate(change)
+
+
+def rejected():
+    """[(id, record)] of people whose rejection is still in force, soonest expiry first."""
+    now = datetime.now(timezone.utc)
+    found = []
+    try:
+        people = load()["people"]
+    except (ValueError, AttributeError, TypeError):
+        return found
+    for value, record in people.items():
+        if not _valid_id(value) or not isinstance(record, dict) or record.get("enabled"):
+            continue
+        try:
+            until = datetime.fromisoformat(record.get("rejected_until") or "")
+        except (ValueError, TypeError):
+            continue
+        if until > now:
+            found.append((value, record))
+    return sorted(found, key=lambda item: item[1]["rejected_until"])
+
+
+def unreject(value):
+    """Lift a rejection: the record of a person who was never accepted is removed, so they may write again."""
+    if not _valid_id(value):
+        raise ValueError("invalid Telegram ID")
+    def change(data):
+        record = data["people"].get(str(value))
+        if record is None or record.get("enabled"):
+            return False
+        del data["people"][str(value)]
+        return True
+    return _mutate(change)
 
 
 def is_rejected(value):

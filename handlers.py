@@ -232,7 +232,7 @@ def _wl_buttons(*rows):
 def _wl_menu(chat_id):
     _wl_send(chat_id, t("wl_menu"), _wl_buttons(
         [(t("wl_list"), "wl:list"), (t("wl_add"), "wl:add")],
-        [(t("wl_close"), "wl:menu")],
+        [(t("wl_rejected_tab"), "wl:rj"), (t("wl_close"), "wl:menu")],
     ))
 
 
@@ -306,6 +306,12 @@ def notify_stranger(msg):
     ))
 
 
+def _wl_stranger_forget(value):
+    """After a rejection is lifted the person may be reported to the owner again right away."""
+    _stranger_notified.pop(value, None)
+    _stranger_ids.discard(value)
+
+
 def _wl_finish_add(value, admin):
     already = people.is_allowed(value)
     old_role = people.role_of(value) if already else "none"
@@ -326,7 +332,7 @@ def _wl_finish_add(value, admin):
         tenant_result = t("wl_tenant_created") if info else t("wl_tenant_failed", error="empty result")
     except TenantUnavailable as exc:
         tenant_result = t("wl_tenant_failed", error=str(exc))
-    _stranger_ids.discard(value)
+    _wl_stranger_forget(value)
     if already:
         return t("wl_role_changed", id=value, role="admin")
     return t("wl_added", id=value, role="admin" if admin else "member", result=tenant_result)
@@ -428,6 +434,7 @@ def _wl_delete(value, erase):
         people.remove(value)
     except people.ReadOnlyError as exc:
         return t("wl_read_only", error=str(exc))
+    _wl_stranger_forget(value)
     ok, message = _wl_lock(value)
     if not ok:
         return t("wl_lock_failed", id=value, error=message)
@@ -475,7 +482,7 @@ def _handle_whitelist_callback_impl(cq, state):
     # Navigation only re-renders a screen, and the pressed message is edited in place, so the same button
     # legitimately comes back (Back, Close). Only actions get a short double-tap guard; each of them is also
     # idempotent on its own and answers "already done" when there is nothing left to do.
-    navigation = data in ("wl:menu", "wl:list", "wl:add") or data.startswith(("wl:p:", "wl:d:"))
+    navigation = data in ("wl:menu", "wl:list", "wl:add", "wl:rj") or data.startswith(("wl:p:", "wl:d:", "wl:rp:"))
     if message_id is not None and not navigation:
         key, now = (message_id, data), time.monotonic()
         if now - _wl_seen_callbacks.get(key, -_WL_DOUBLE_TAP_S) < _WL_DOUBLE_TAP_S:
@@ -502,6 +509,33 @@ def _handle_whitelist_callback_impl(cq, state):
             rows.insert(0, [(_wl_button_label(state, str(OWNER_ID)), f"wl:p:{OWNER_ID}")])
         rows.append([(t("wl_back"), "wl:menu")])
         _wl_send(chat_id, t("wl_list_title"), rows)
+    elif data == "wl:rj":
+        rows = []
+        for value, record in people.rejected():
+            until = datetime.fromisoformat(record["rejected_until"]).strftime("%d.%m")
+            rows.append([(f"\u26D4 {_wl_label(value, 16)} \u00B7 {until}"[:60], f"wl:rp:{value}")])
+        rows.append([(t("wl_back"), "wl:menu")])
+        _wl_send(chat_id, t("wl_rejected_title") if len(rows) > 1 else t("wl_rejected_none"), rows)
+    elif len(parts) == 3 and parts[:2] == ["wl", "rp"]:
+        record = next((item for value, item in people.rejected() if value == parts[2]), None)
+        if record is None:
+            _wl_send(chat_id, t("wl_already"), _wl_buttons([(t("wl_back"), "wl:rj")]))
+        else:
+            until = datetime.fromisoformat(record["rejected_until"]).strftime("%d.%m.%Y")
+            _wl_send(chat_id, f"\u26D4 {_wl_label(parts[2])}\n{t('wl_rejected_until', date=until)}", _wl_buttons(
+                [(t("wl_member"), f"wl:r:{parts[2]}:m"), (t("wl_admin"), f"wl:r:{parts[2]}:a")],
+                [(t("wl_unreject"), f"wl:ru:{parts[2]}")],
+                [(t("wl_back"), "wl:rj")],
+            ))
+    elif len(parts) == 3 and parts[:2] == ["wl", "ru"]:
+        try:
+            lifted = people.unreject(parts[2])
+        except people.ReadOnlyError as exc:
+            _wl_send(chat_id, t("wl_read_only", error=str(exc)))
+        else:
+            _wl_stranger_forget(parts[2])
+            _wl_send(chat_id, t("wl_unrejected", id=parts[2]) if lifted else t("wl_already"),
+                     _wl_buttons([(t("wl_back"), "wl:rj")]))
     elif data == "wl:add":
         _whitelist_pending[str(OWNER_ID)] = time.monotonic() + 300
         _wl_send(chat_id, t("wl_ask_id"))
@@ -510,7 +544,7 @@ def _handle_whitelist_callback_impl(cq, state):
         if action == "x":
             if value in _stranger_ids and not people.is_rejected(value) and not people.is_allowed(value):
                 try:
-                    people.reject(value)
+                    people.reject(value, 30, _wl_notes.get(value, ""), _wl_usernames.get(value, ""))
                     _wl_send(value, t("wl_access_denied"))
                     _wl_send(chat_id, t("wl_rejected", id=value))
                 except people.ReadOnlyError as exc:
