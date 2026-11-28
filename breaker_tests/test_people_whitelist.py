@@ -143,12 +143,30 @@ def main():
         assert len(sent) == before
         handlers.handle_callback_query(callback("wl:add"), state)
         assert handlers._whitelist_pending[OWNER] > 0
+        # navigation comes back legitimately on the same (edited) message: Back and Close must always work
         repeated = callback("wl:list")
         repeated["message"]["message_id"] = 77
         handlers.handle_callback_query(repeated, state)
         before = len(sent)
         handlers.handle_callback_query(repeated, state)
+        assert len(sent) == before + 2 and sent[-1][0] != "answerCallbackQuery"
+        for screen in ("wl:menu", "wl:menu", f"wl:p:{OTHER}", "wl:list", "wl:menu"):
+            shown = callback(screen)
+            shown["message"]["message_id"] = 77
+            before = len(sent)
+            handlers.handle_callback_query(shown, state)
+            assert len(sent) > before + 1 and "Уже сделано" not in json.dumps(sent[-1][1], ensure_ascii=False), screen
+        # an action gets a short double-tap guard, then works again
+        tap = callback(f"wl:ac:{OTHER}:n")
+        tap["message"]["message_id"] = 78
+        handlers.handle_callback_query(tap, state)
+        before = len(sent)
+        handlers.handle_callback_query(tap, state)
         assert len(sent) == before + 1 and sent[-1][0] == "answerCallbackQuery"
+        handlers._wl_seen_callbacks[(78, tap["data"])] -= 11
+        before = len(sent)
+        handlers.handle_callback_query(tap, state)
+        assert len(sent) > before + 1
         handlers._whitelist_pending[OWNER] = 0
         assert handlers.handle_whitelist_message({"chat": {"id": int(OWNER)}, "from": {"id": int(OWNER)}, "text": OTHER}, state)
         assert "истекло" in sent[-1][1]["text"]

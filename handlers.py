@@ -205,6 +205,7 @@ _whitelist_pending = {}
 _stranger_notified = {}
 _stranger_ids = set()
 _wl_seen_callbacks = {}
+_WL_DOUBLE_TAP_S = 10.0
 
 
 _wl_ctx = threading.local()
@@ -471,12 +472,16 @@ def _handle_whitelist_callback_impl(cq, state):
     if len(parts) >= 3 and not people._valid_id(parts[2]):
         return
     message_id = cq.get("message", {}).get("message_id")
-    if message_id is not None:
-        key = (message_id, data)
-        if key in _wl_seen_callbacks:
+    # Navigation only re-renders a screen, and the pressed message is edited in place, so the same button
+    # legitimately comes back (Back, Close). Only actions get a short double-tap guard; each of them is also
+    # idempotent on its own and answers "already done" when there is nothing left to do.
+    navigation = data in ("wl:menu", "wl:list", "wl:add") or data.startswith(("wl:p:", "wl:d:"))
+    if message_id is not None and not navigation:
+        key, now = (message_id, data), time.monotonic()
+        if now - _wl_seen_callbacks.get(key, -_WL_DOUBLE_TAP_S) < _WL_DOUBLE_TAP_S:
             answer_callback_query(cq["id"], t("wl_already"))
             return
-        _wl_seen_callbacks[key] = time.monotonic()
+        _wl_seen_callbacks[key] = now
         if len(_wl_seen_callbacks) > 4096:
             _wl_seen_callbacks.pop(next(iter(_wl_seen_callbacks)))
     answer_callback_query(cq["id"])
