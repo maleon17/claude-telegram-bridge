@@ -232,7 +232,8 @@ def main():
         edit = [p for m, p in calls if m == "editMessageText"][0]
         assert edit["message_id"] == 501 and edit["chat_id"] == int(OWNER)
         labels = [b["text"] for row in edit["reply_markup"]["inline_keyboard"] for b in row]
-        assert any("Pal (@pal_user)" in label for label in labels), labels
+        assert any("Pal (@pal_user)" in label and label.startswith("\U0001F464") for label in labels), labels
+        assert all(len(label) <= 60 for label in labels)
         assert people.load()["people"]["1000000009"]["username"] == "pal_user"
         # edit failure falls back to a new message; later sends in one press are new messages
         calls.clear()

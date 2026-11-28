@@ -355,19 +355,33 @@ def _wl_profile(value):
 _wl_cached = {}
 
 
-def _wl_label(value):
-    """'Name (@username)'; the id is only a last resort when Telegram gives no username."""
+_WL_ROLE_ICON = {"owner": "\U0001F451", "admin": "\U0001F6E1", "member": "\U0001F464"}
+
+
+def _wl_label(value, max_name=None):
+    """'Name (@username)'; the id is only a last resort when Telegram gives no username.
+    max_name shortens the display name (never the username) so the label fits a button."""
     name, username = _wl_profile(value)
+    if name and max_name and len(name) > max_name:
+        name = name[:max_name - 1].rstrip() + "\u2026"
     handle = f"@{username}" if username else value
     return f"{name} ({handle})" if name else handle
+
+
+def _wl_icons(state, value):
+    return _WL_ROLE_ICON.get(people.role_of(value), "") + ("\u2705" if _wl_ready(state, value) else "\u26A0\uFE0F")
+
+
+def _wl_button_label(state, value):
+    return f"{_wl_icons(state, value)} {_wl_label(value, 16)}"[:60]
 
 
 def _wl_person(chat_id, value, state):
     record = people.load()["people"].get(value, {})
     role = people.role_of(value)
-    status = _wl_status(state, value)
+    login = t("wl_login_ok") if _wl_ready(state, value) else t("wl_login_need")
     action = "m" if role == "admin" else "a"
-    _wl_send(chat_id, f"{_wl_label(value)}, {role}, {status}", _wl_buttons(
+    _wl_send(chat_id, f"{_wl_icons(state, value)} {_wl_label(value)}\n{role}, {login}", _wl_buttons(
         [(t("wl_make_member") if action == "m" else t("wl_make_admin"), f"wl:s:{value}:{action}")],
         [(t("wl_delete"), f"wl:d:{value}"), (t("wl_back"), "wl:list")]
     ))
@@ -381,11 +395,11 @@ def _wl_lock(value):
         return False, str(exc)
 
 
-def _wl_status(state, value):
+def _wl_ready(state, value):
     try:
-        return "ready" if get_account_status(state, value) == "ready" else t("wl_not_ready")
+        return get_account_status(state, value) == "ready"
     except TenantUnavailable:
-        return t("wl_not_ready")
+        return False
 
 
 def _wl_delete(value, erase):
@@ -460,10 +474,9 @@ def _handle_whitelist_callback_impl(cq, state):
         for value, record in sorted(people.load()["people"].items()):
             if record.get("enabled") and people._valid_id(value):
                 shown.add(value)
-                status = _wl_status(state, value)
-                rows.append([(f"{_wl_label(value)}, {people.role_of(value)}, {status}"[:60], f"wl:p:{value}")])
+                rows.append([(_wl_button_label(state, value), f"wl:p:{value}")])
         if str(OWNER_ID) not in shown:
-            rows.insert(0, [(f"{_wl_label(str(OWNER_ID))}, owner, {_wl_status(state, str(OWNER_ID))}"[:60], f"wl:p:{OWNER_ID}")])
+            rows.insert(0, [(_wl_button_label(state, str(OWNER_ID)), f"wl:p:{OWNER_ID}")])
         rows.append([(t("wl_back"), "wl:menu")])
         _wl_send(chat_id, t("wl_list_title"), rows)
     elif data == "wl:add":
