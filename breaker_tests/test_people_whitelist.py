@@ -207,8 +207,23 @@ def main():
         assert len(sent) == before + 2  # callback answer and owner result
         people.add(OTHER, OWNER)
         handlers.handle_callback_query(callback(f"wl:dc:{OTHER}:e"), state)
-        handlers.handle_callback_query(callback(f"wl:de:{OTHER}:y"), state)
+        with patch.object(handlers, "_wl_erase", return_value=(False, "no space")):
+            handlers.handle_callback_query(callback(f"wl:de:{OTHER}:y"), state)
+        assert "ничего не стёрто" in sent[-1][1]["text"] and "no space" in sent[-1][1]["text"]
         assert json.loads((TMP / "data_removal_requests" / f"{OTHER}.json").read_text())["id"] == OTHER
+        people.add(OTHER, OWNER)
+        control = TMP / "control" / OTHER
+        control.mkdir(parents=True)
+        (control / "persona.md").write_text("x")
+        with patch.dict(os.environ, {"BRIDGE_TENANT_CONTROL_DIR": str(TMP / "control")}), \
+                patch.object(handlers, "_wl_erase", return_value=(True, "{}")):
+            handlers.handle_callback_query(callback(f"wl:de:{OTHER}:y"), state)
+        assert "данные удалены" in sent[-1][1]["text"] and not control.exists()
+        assert not people.is_allowed(OTHER)
+        with patch.object(handlers.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, "", "user is not locked")):
+            assert handlers._wl_erase(OTHER) == (False, "user is not locked")
+        with patch.object(handlers.subprocess, "run", side_effect=OSError("no sudo")):
+            assert handlers._wl_erase(OTHER) == (False, "no sudo")
 
     # button presses edit the pressed message; username (not id) is shown in the list
     calls = []

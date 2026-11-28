@@ -95,6 +95,20 @@ def session_title_prompt_path(chat_id):
     return path
 
 
+def remove_tenant_control(tenant_id):
+    """Delete the bridge-side control directory (persona, MCP grants) of a person whose data was erased."""
+    tenant_id = str(tenant_id)
+    if not tenant_id.isdecimal():
+        return False
+    root = os.environ.get("BRIDGE_TENANT_CONTROL_DIR") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "tenant_control")
+    base = os.path.join(root, tenant_id)
+    if os.path.islink(base) or not os.path.isdir(base):
+        return False
+    shutil.rmtree(base, ignore_errors=True)
+    return True
+
+
 def _atomic_control_write(path, contents, mode):
     """Replace a control or exchange file only when its bytes or mode differ."""
     # The target may be a file the tenant controls (the exchange copy): never block on a FIFO, never follow a

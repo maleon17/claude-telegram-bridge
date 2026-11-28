@@ -23,7 +23,7 @@ from runtime import (
     pending_batch_generations, pending_batches, pending_batches_lock, pending_logins,
     _write_default_persona_marker, TenantUnavailable, ensure_tenant,
     tenant_target, tenant_isolated, tenant_run_argv, tenant_tool_json,
-    tenant_persona_path, ensure_tenant_control,
+    tenant_persona_path, ensure_tenant_control, remove_tenant_control,
 )
 from state_store import (
     _set_chat_language, clear_pending_prompt, clear_session, delegate_key, fetch_account_limits,
@@ -387,6 +387,18 @@ def _wl_person(chat_id, value, state):
     ))
 
 
+def _wl_erase(value):
+    """Archive and wipe the person's data through the root helper (it refuses admins and unlocked users)."""
+    try:
+        result = subprocess.run(["sudo", "-n", "/usr/local/sbin/tenant-erase", value],
+                                capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)
+    if result.returncode:
+        return False, (result.stderr or result.stdout).strip()[:300] or "tenant-erase failed"
+    return True, result.stdout.strip()
+
+
 def _wl_lock(value):
     try:
         result = subprocess.run(["sudo", "-n", "/usr/local/sbin/tenant-provision", "lock", value], capture_output=True, text=True, timeout=120)
@@ -419,16 +431,22 @@ def _wl_delete(value, erase):
     if not ok:
         return t("wl_lock_failed", id=value, error=message)
     if erase:
-        directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_removal_requests")
-        try:
-            os.makedirs(directory, mode=0o700, exist_ok=True)
-            path = os.path.join(directory, value + ".json")
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump({"id": value, "requested_at": datetime.now(timezone.utc).isoformat(), "requested_by": str(OWNER_ID)}, handle)
-            os.chmod(path, 0o600)
-        except OSError as exc:
-            return t("wl_queue_failed", error=str(exc))
-        return t("wl_queued", id=value)
+        ok, detail = _wl_erase(value)
+        if not ok:
+            # keep a record so the owner (or an administrator) can retry; nothing was deleted without an archive
+            directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_removal_requests")
+            try:
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+                path = os.path.join(directory, value + ".json")
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump({"id": value, "requested_at": datetime.now(timezone.utc).isoformat(),
+                               "requested_by": str(OWNER_ID), "error": detail}, handle)
+                os.chmod(path, 0o600)
+            except OSError as exc:
+                return t("wl_queue_failed", error=str(exc))
+            return t("wl_erase_failed", id=value, error=detail)
+        remove_tenant_control(value)
+        return t("wl_erased", id=value)
     return t("wl_removed", id=value)
 
 
