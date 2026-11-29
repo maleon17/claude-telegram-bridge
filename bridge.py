@@ -24,6 +24,7 @@ import threading
 import time
 import traceback
 from collections import deque
+from datetime import datetime, timezone
 
 from strings import current_language, t
 import people
@@ -37,7 +38,8 @@ from runtime import (
     ensure_owner_mcp_config, intake_active, intake_lock, intake_queues,
     attachment_statuses, pending_batches, pending_progress_lock, pending_progress_msg_ids,
     tenant_file_outbox,
-    TenantUnavailable, BRIDGE_ISOLATION, ensure_tenant, tenant_isolated,
+    TenantUnavailable, BRIDGE_ISOLATION, ensure_tenant, tenant_isolated, tenant_target,
+    tenant_tool_json, state_lock,
 )
 from tenant_exchange import process_tenant_queue
 from tenant_delegate_exchange import process_tenant_delegate_queue
@@ -45,7 +47,7 @@ from tenant_mcp_broker import process_tenant_mcp_queue
 from delegate_to_codex_mcp import codex_bridge_dir
 from state_store import (
     _set_chat_language, get_account_status,
-    get_voice_language, load_state,
+    get_voice_language, get_language, load_state, save_state, _chat_state,
     pop_pending_restart, pop_restart_request, set_pending_restart,
 )
 from chat_process import (
@@ -54,7 +56,7 @@ from chat_process import (
 )
 from handlers import (
     cancel_pending_batch, handle_callback_query, handle_command, handle_onboarding, handle_persona_reply,
-    handle_whitelist_message, notify_stranger,
+    handle_whitelist_message, notify_stranger, _wl_label,
     perform_permission_action, process_key_for_incoming, register_commands, route_prompt,
     spawn_turn, start_delegate_turn,
 )
@@ -66,6 +68,53 @@ from telegram_api import (
 
 BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
 _watched_tenants = set()
+
+
+def _login_reminder_pass(state, now=None):
+    """Send one reminder per refresh expiry value for each ready account."""
+    now = time.time() if now is None else now
+    registered = people.load()["people"]
+    chat_ids = sorted({str(OWNER_ID)} | {
+        str(chat_id) for chat_id, record in registered.items() if record.get("enabled") is True
+    })
+    for chat_id in chat_ids:
+        try:
+            if get_account_status(state, chat_id) != "ready":
+                continue
+            kind, _ = tenant_target(chat_id)
+            result = tenant_tool_json(chat_id, kind, "login-expiry")
+            expires = result.get("refresh_expires_at")
+            if not isinstance(expires, int) or isinstance(expires, bool) or expires - now >= 48 * 3600:
+                continue
+            date = datetime.fromtimestamp(expires, timezone.utc).strftime("%Y-%m-%d %H:%M")
+            expired = expires <= now
+            with state_lock:
+                entry = _chat_state(state, chat_id)
+                if entry.get("login_reminded_for") == expires:
+                    continue
+                entry["login_reminded_for"] = expires
+                save_state(state)
+            text = t("login_reminder_expired", lang=get_language(state, chat_id)) if expired else t(
+                "login_reminder_soon", lang=get_language(state, chat_id), date=date)
+            delivery = tg_call("sendMessage", {"chat_id": chat_id, "text": text})
+            if str(chat_id) != str(OWNER_ID):
+                when = t("login_reminder_when_expired", lang=get_language(state, OWNER_ID)) if expired else t(
+                    "login_reminder_when_soon", lang=get_language(state, OWNER_ID), date=date)
+                key = "login_reminder_owner" if delivery.get("ok") else "login_reminder_owner_failed"
+                tg_call("sendMessage", {"chat_id": OWNER_ID, "text": t(
+                    key, lang=get_language(state, OWNER_ID), who=_wl_label(chat_id), when=when)})
+        except Exception as exc:
+            print(f"Login reminder check failed for {chat_id}: {exc}", flush=True)
+
+
+def _login_reminder_loop(state):
+    time.sleep(180)
+    while True:
+        try:
+            _login_reminder_pass(state)
+        except Exception as exc:
+            print(f"Login reminder pass failed: {exc}", flush=True)
+        time.sleep(3600)
 
 
 def _start_isolated_watchers():
@@ -1047,6 +1096,7 @@ def main():
     threading.Thread(target=_wakeup_watcher_loop, args=(state,), daemon=True).start()
     threading.Thread(target=_chat_proc_idle_reaper_loop, daemon=True).start()
     threading.Thread(target=_pending_delivery_watcher_loop, args=(state,), daemon=True).start()
+    threading.Thread(target=_login_reminder_loop, args=(state,), daemon=True).start()
 
     while True:
         try:

@@ -670,6 +670,52 @@ for _language, _texts in _WL_STRINGS.items():
     STRINGS[_language].update(_texts)
 for _language in ("kk", "de"):
     STRINGS[_language].update(_WL_STRINGS["ru"])
+
+_LOGIN_REMINDER_STRINGS = {
+    "ru": {
+        "login_reminder_soon": "⏰ Вход в Claude истекает {date}. Чтобы бот не перестал отвечать, сделайте /login заранее.",
+        "login_reminder_expired": "⚠️ Вход в Claude истёк. Чтобы продолжить, сделайте /login.",
+        "login_reminder_when_soon": "истекает {date}",
+        "login_reminder_when_expired": "уже истёк",
+        "login_reminder_owner": "⏰ Напоминание о входе отправлено: {who}, {when}.",
+        "login_reminder_owner_failed": "⚠️ Не удалось отправить напоминание о входе: {who}, {when}.",
+    },
+    "en": {
+        "login_reminder_soon": "⏰ Your Claude sign-in expires on {date}. To keep the bot responding, run /login in advance.",
+        "login_reminder_expired": "⚠️ Your Claude sign-in has expired. To continue, run /login.",
+        "login_reminder_when_soon": "expires on {date}",
+        "login_reminder_when_expired": "already expired",
+        "login_reminder_owner": "⏰ Sign-in reminder sent: {who}, {when}.",
+        "login_reminder_owner_failed": "⚠️ Could not send the sign-in reminder: {who}, {when}.",
+    },
+    "uk": {
+        "login_reminder_soon": "⏰ Вхід у Claude закінчується {date}. Щоб бот не перестав відповідати, виконайте /login заздалегідь.",
+        "login_reminder_expired": "⚠️ Термін входу в Claude минув. Щоб продовжити, виконайте /login.",
+        "login_reminder_when_soon": "закінчується {date}",
+        "login_reminder_when_expired": "уже минув",
+        "login_reminder_owner": "⏰ Нагадування про вхід надіслано: {who}, {when}.",
+        "login_reminder_owner_failed": "⚠️ Не вдалося надіслати нагадування про вхід: {who}, {when}.",
+    },
+    "kk": {
+        "login_reminder_soon": "⏰ Claude жүйесіне кіру мерзімі {date} аяқталады. Бот жауап беруін тоқтатпауы үшін /login пәрменін алдын ала орындаңыз.",
+        "login_reminder_expired": "⚠️ Claude жүйесіне кіру мерзімі аяқталды. Жалғастыру үшін /login пәрменін орындаңыз.",
+        "login_reminder_when_soon": "{date} аяқталады",
+        "login_reminder_when_expired": "мерзімі өтіп кеткен",
+        "login_reminder_owner": "⏰ Кіру туралы еске салу жіберілді: {who}, {when}.",
+        "login_reminder_owner_failed": "⚠️ Кіру туралы еске салуды жіберу мүмкін болмады: {who}, {when}.",
+    },
+    "de": {
+        "login_reminder_soon": "⏰ Deine Claude-Anmeldung läuft am {date} ab. Damit der Bot weiter antwortet, führe /login rechtzeitig aus.",
+        "login_reminder_expired": "⚠️ Deine Claude-Anmeldung ist abgelaufen. Führe /login aus, um fortzufahren.",
+        "login_reminder_when_soon": "läuft am {date} ab",
+        "login_reminder_when_expired": "bereits abgelaufen",
+        "login_reminder_owner": "⏰ Anmeldeerinnerung gesendet: {who}, {when}.",
+        "login_reminder_owner_failed": "⚠️ Anmeldeerinnerung konnte nicht gesendet werden: {who}, {when}.",
+    },
+}
+for _language, _texts in _LOGIN_REMINDER_STRINGS.items():
+    STRINGS[_language].update(_texts)
+
 for _language in COMMAND_DESCRIPTIONS:
     COMMAND_DESCRIPTIONS[_language]["whitelist"] = {
         "ru": "Управлять списком доступа (владелец)", "en": "Manage access (owner only)",
