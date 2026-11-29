@@ -46,7 +46,7 @@ from tenant_delegate_exchange import process_tenant_delegate_queue
 from tenant_mcp_broker import process_tenant_mcp_queue
 from delegate_to_codex_mcp import codex_bridge_dir
 from state_store import (
-    _set_chat_language, get_account_status,
+    _set_chat_language, default_language, get_account_status,
     get_voice_language, get_language, load_state, save_state, _chat_state,
     pop_pending_restart, pop_restart_request, set_pending_restart,
 )
@@ -172,7 +172,7 @@ def _file_send_watcher_loop(state=None):
     while True:
         time.sleep(0.5)
         for request_path in sorted(glob.glob(os.path.join(FILE_SEND_QUEUE_DIR, "*.json"))):
-            current_language.set("ru")
+            current_language.set(default_language(state if state is not None else load_state()))
             request_id = os.path.splitext(os.path.basename(request_path))[0]
             try:
                 with open(request_path, encoding="utf-8") as handle:
@@ -487,7 +487,7 @@ def _external_request_watcher_loop(state):
         if os.path.exists(EXTERNAL_REQUEST_FILE):
             paths.insert(0, EXTERNAL_REQUEST_FILE)
         for path in paths:
-            current_language.set("ru")
+            current_language.set(default_language(state))
             try:
                 with open(path, encoding="utf-8") as f:
                     request = json.load(f)
@@ -568,7 +568,7 @@ def _cross_delegate_watcher_loop(state):
         time.sleep(0.5)
         pattern = os.path.join(CROSS_DELEGATE_QUEUE_DIR, "*.json")
         for request_path in sorted(glob.glob(pattern)):
-            current_language.set("ru")
+            current_language.set(default_language(state))
             request_id = os.path.splitext(os.path.basename(request_path))[0]
             try:
                 with open(request_path, encoding="utf-8") as handle:
@@ -832,7 +832,7 @@ def _process_message_body(msg, state, finish_status):
     if handle_whitelist_message(msg, state):
         return
     if not people.is_allowed(user_id) and not people.is_rejected(user_id):
-        notify_stranger(msg)
+        notify_stranger(msg, state)
     elif str(chat_id) == str(user_id):
         sender = msg.get("from", {})
         people.set_profile(
@@ -1066,11 +1066,12 @@ def _intake_worker(chat_id, state):
 
 
 def main():
+    state = load_state()
+    _set_chat_language(state, OWNER_ID)
     try:
         ensure_owner_mcp_config()
     except Exception as exc:
         print(f"owner could not seed tenant MCP servers: {exc}", flush=True)
-    state = load_state()
     offset = 0
     print("Claude Telegram bridge starting...", flush=True)
     register_commands(state)

@@ -125,7 +125,7 @@ def main():
     def fake_tg(method, params, **kwargs):
         sent.append((method, params))
         return {"ok": True}
-    state = {OTHER: {"account_status": "ready"}}
+    state = {OTHER: {"account_status": "ready"}, OWNER: {"language": "ru"}}
     with patch.object(handlers, "tg_call", side_effect=fake_tg), \
             patch.object(handlers, "__file__", str(TMP / "handlers.py")), \
             patch.object(people, "admins", return_value=set()), \
@@ -207,11 +207,11 @@ def main():
         stranger = "1000000005"
         prompts = []
         with patch.object(handlers, "send_whitelist_prompt", side_effect=lambda value: prompts.append(value)):
-            assert handlers.handle_onboarding(int(stranger), int(stranger), "hello", {}, None)
+            assert handlers.handle_onboarding(int(stranger), int(stranger), "hello", state, None)
         assert prompts == [int(stranger)]
-        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}})
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}}, state)
         before = len(sent)
-        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}})
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}}, state)
         assert len(sent) == before
         handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
         assert people.is_rejected(stranger)
@@ -236,14 +236,14 @@ def main():
         handlers.handle_callback_query(callback("wl:rj"), state)
         assert "Отклонённых запросов нет" in sent[-1][1]["text"]
         # accepting straight from the tab keeps the name and username
-        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}})
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New", "username": "new_one"}}, state)
         handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
         handlers.handle_callback_query(callback(f"wl:r:{stranger}:m"), state)
         accepted = people.load()["people"][stranger]
         assert accepted["enabled"] and accepted["note"] == "New" and accepted["username"] == "new_one"
         assert people.rejected() == [] and people.is_allowed(stranger)
         people.remove(stranger)
-        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}})
+        handlers.notify_stranger({"chat": {"id": int(stranger)}, "from": {"id": int(stranger), "first_name": "New"}}, state)
         handlers.handle_callback_query(callback(f"wl:r:{stranger}:x"), state)
         prompts = []
         with patch.object(handlers, "send_whitelist_prompt", side_effect=lambda value: prompts.append(value)):

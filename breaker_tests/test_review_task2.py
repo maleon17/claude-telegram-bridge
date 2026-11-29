@@ -22,6 +22,7 @@ os.environ.pop("SERVICE_NAME", None)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from strings import t  # noqa: E402
 import bridge  # noqa: E402
 import people  # noqa: E402
 import bridge_exec  # noqa: E402
@@ -92,7 +93,7 @@ def test_c02_resume_requires_unambiguous_prefix():
 
 
 def test_c02_delegate_resume_uses_the_delegate_store_and_route():
-    state = {}
+    state = {str(runtime.OWNER_ID): {"language": "ru"}}
     chat_id = "delegate-resume"
     delegate_process = handlers.delegate_key(chat_id)
     pdir = projects_dir_for(
@@ -163,7 +164,7 @@ def test_c04_draining_refuses_new_work_and_idle_is_atomic():
             assert handlers.queue_prompt("d1", "hi", state) is False
         assert "d1" not in runtime.busy_chats
         assert not runtime.pending_batches.get("d1")
-        assert all(text == runtime.DRAINING_TEXT for _, text in sent)
+        assert all(text == t('runtime_module_1', lang="en") for _, text in sent)
     finally:
         runtime.draining.clear()
 
@@ -256,7 +257,7 @@ def test_c08_concurrent_requests_get_isolated_results():
     assert names == sorted([first + ".json", second + ".json"])
     assert bridge_exec.external_result_dir() == runtime.EXTERNAL_RESULT_DIR
 
-    state = {}
+    state = {str(runtime.OWNER_ID): {"language": "ru"}}
     last_turns = []
     sent, fake = _messages()
     runtime.busy_chats.add(handlers.delegate_key(1000000001))

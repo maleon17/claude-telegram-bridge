@@ -24,6 +24,7 @@ import bridge  # noqa: E402
 import chat_process  # noqa: E402
 import runtime  # noqa: E402
 import telegram_api  # noqa: E402
+from strings import current_language  # noqa: E402
 
 
 class Replace:
@@ -43,6 +44,8 @@ class Replace:
 
 
 def main():
+    current_language.set("ru")
+    state = {"1000000001": {"language": "ru"}}
     assert runtime.telegram_api_config("") == ("https://api.telegram.org", False)
     assert runtime.telegram_api_config("http://127.0.0.1:8081/") == ("http://127.0.0.1:8081", True)
     assert runtime.LOCAL_BOT_API
@@ -106,11 +109,11 @@ def main():
             handle_onboarding=lambda *a, **k: False,
             route_prompt=lambda chat_id, prompt, state, **kw: prompts.append((chat_id, prompt)),
         ):
-            bridge._process_message(message, {})
+            bridge._process_message(message, state)
         assert sent[0] == ("sendMessage", {"chat_id": "42", "text": "📥 Загружаю вложение…"})
         assert "/tmp/x.txt" in prompts[0][1]
         assert runtime.pending_progress_msg_ids["42"] == 77
-        ts = chat_process._new_turn_accumulator({}, "42")
+        ts = chat_process._new_turn_accumulator(state, "42")
         ts["progress_msg_id"] = runtime.pending_progress_msg_ids.pop("42")
         ts["progress_attempted"] = True
         with Replace(chat_process, tg_call=lambda method, params, **k: edits.append((method, params)) or {"ok": True}):
@@ -133,7 +136,7 @@ def main():
         handle_onboarding=lambda *a, **k: False,
         route_prompt=lambda chat_id, prompt, state, **kw: prompts.append(prompt),
     ):
-        bridge._process_message(message, {})
+        bridge._process_message(message, state)
     assert sent[0] == str(failure)
     # The prompt note must carry the actual explanation, not the bare
     # machine-readable reason code -- Claude gets "лимит 20 МБ", not a

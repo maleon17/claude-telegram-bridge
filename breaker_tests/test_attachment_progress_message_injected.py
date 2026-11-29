@@ -16,6 +16,7 @@ os.environ["BRIDGE_STATE_FILE"] = os.path.join(TMP, "state.json")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import chat_process  # noqa: E402
 import runtime  # noqa: E402
+from strings import current_language  # noqa: E402
 
 
 class _FakeProc:
@@ -28,7 +29,9 @@ def _signature():
 
 
 def main():
+    current_language.set("ru")
     chat_id = "live-chat"
+    state = {"1000000001": {"language": "ru"}}
     calls = []
     original_tg_call = chat_process.tg_call
     chat_process.tg_call = lambda method, params: calls.append((method, params)) or {"ok": True}
@@ -39,7 +42,7 @@ def main():
             "proc": proc, "signature": _signature(),
             "write_lock": threading.Lock(), "original_prompt": "already running",
             "last_activity": time.time(), "started_monotonic": time.monotonic(),
-            "ts": chat_process._new_turn_accumulator({}, chat_id),
+            "ts": chat_process._new_turn_accumulator(state, chat_id),
         }
         with runtime.chat_procs_lock:
             runtime.chat_procs[chat_id] = record
@@ -53,7 +56,7 @@ def main():
         chat_process.title_reminder_for_next_turn = lambda *a: False
         chat_process.record_title_turn = lambda *a: None
         try:
-            chat_process.send_turn_to_chat_process(chat_id, "attachment", {}, output_chat_id=987654)
+            chat_process.send_turn_to_chat_process(chat_id, "attachment", state, output_chat_id=987654)
         finally:
             chat_process.title_reminder_for_next_turn = old_title
             chat_process.record_title_turn = old_record
@@ -72,7 +75,7 @@ def main():
         # must not send a spurious edit.
         calls.clear()
         chat_process._ensure_chat_process(
-            chat_id, None, None, None, None, None, {}, output_chat_id=987654,
+            chat_id, None, None, None, None, None, state, output_chat_id=987654,
         )
         assert calls == [], f"reuse without a pending progress message must not call the API, got {calls!r}"
     finally:

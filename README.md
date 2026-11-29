@@ -78,6 +78,8 @@ The installer checks your bot token with Telegram, asks for your Telegram ID and
 | `/login jarvis` | Owner only: log in the ClaudeAsk worker account (default `~/.claude`; set `JARVIS_CLAUDE_CONFIG_DIR` to an absolute path to override) |
 | `/restart` · `/update` | Owner only: safe restart · tested update from Git and restart |
 
+New chats use the owner's current interface language, or English if the owner has not chosen one. A chat's own `/language` choice stays in effect.
+
 ## Permission modes
 
 | Mode | Claude may… |

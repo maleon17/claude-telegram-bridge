@@ -35,6 +35,7 @@ def main():
     control_root = TMP / "bridge"
     control_root.mkdir()
     shutil.copyfile(ROOT / "personality.example.md", control_root / "personality.example.md")
+    shutil.copyfile(ROOT / "personality.example.en.md", control_root / "personality.example.en.md")
     provision = lambda chat_id, kind="main": {
         "id": str(chat_id).removeprefix("delegate:"), "kind": kind,
         "home": str(config), "exchange": str(exchange), "uid": 22001,
@@ -98,7 +99,7 @@ def main():
             with patch.object(handlers, "send_message", return_value={}):
                 assert handlers.handle_command(owner, "/persona reset", {})
                 owner_persona = Path(runtime.tenant_persona_path(owner))
-                assert owner_persona.read_text() == (ROOT / "personality.example.md").read_text()
+                assert owner_persona.read_text() == (ROOT / "personality.example.en.md").read_text()
                 assert mode(owner_persona) == 0o600
                 with patch.object(handlers, "set_chat_commands"), \
                         patch.object(handlers, "_finish_language_message"):

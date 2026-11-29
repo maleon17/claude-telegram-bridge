@@ -18,6 +18,7 @@ os.environ["BRIDGE_TENANT_CONTROL_DIR"] = os.path.join(_TMP, "control")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import chat_process  # noqa: E402
 import handlers  # noqa: E402
+import runtime  # noqa: E402
 from state_store import get_effort, get_model, set_effort, set_model  # noqa: E402
 
 
@@ -52,6 +53,8 @@ def test_model_forms_and_errors():
 
 
 def test_effort_validation():
+    from strings import current_language
+    current_language.set("ru")
     assert handlers.resolve_effort_spec("claude-opus-5", "XHIGH") == "xhigh"
     assert handlers.resolve_effort_spec("claude-opus-4-6", "max") == "max"
     assert handlers.resolve_effort_spec("claude-opus-4-5", "default") is None
@@ -68,7 +71,7 @@ def test_effort_validation():
 
 
 def test_model_change_clears_unsupported_effort():
-    state = {}
+    state = {str(runtime.OWNER_ID): {"language": "ru"}}
     sent = []
     original_send_message = handlers.send_message
     handlers.send_message = lambda chat_id, text: sent.append((chat_id, text))

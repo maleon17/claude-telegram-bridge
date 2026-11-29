@@ -15,12 +15,12 @@ import urllib.error
 import uuid
 import glob
 import hashlib
+from strings import current_language
 import stat
 import tempfile
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from strings import t
 from telegram_format import format_message, strip_mdv2, escape_mdv2
 from delegate_to_codex_mcp import codex_bridge_dir
 from telegram_actions_link import SERVER_NAME as TELEGRAM_ACTIONS_SERVER, resolve_binding
@@ -252,7 +252,9 @@ def _isolated_mcp_servers(chat_id):
 def ensure_tenant_control(chat_id):
     persona = tenant_persona_path(chat_id)
     if not os.path.exists(persona):
-        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "personality.example.md")
+        language = current_language.get()
+        template = "personality.example.md" if language == "ru" else f"personality.example.{language}.md"
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), template)
         with open(source, "rb") as handle:
             contents = handle.read()
         _atomic_control_write(persona, contents, 0o600)
@@ -487,7 +489,6 @@ busy_chats = set()
 # "start draining" atomic relative to accepting a message or starting a turn.
 draining = threading.Event()
 intake_lock = threading.RLock()
-DRAINING_TEXT = t('runtime_module_1')
 # Per-chat serial processing of incoming messages (downloads, transcription,
 # commands) off the getUpdates thread: chat_id -> deque of messages, plus the
 # set of chats whose intake worker is currently running.
@@ -897,7 +898,8 @@ def account_dir(chat_id, state_key=None):
         repo_dir = os.path.dirname(os.path.abspath(__file__))
         persona_source = (
             os.path.join(default_claude_config_dir(), "CLAUDE.md")
-            if owner else os.path.join(repo_dir, "personality.example.md")
+            if owner else os.path.join(repo_dir, "personality.example.md" if current_language.get() == "ru"
+                                       else f"personality.example.{current_language.get()}.md")
         )
         if os.path.exists(persona_source):
             shutil.copyfile(persona_source, claude_md)
@@ -959,7 +961,7 @@ def _ensure_tenant_workspace_rules(tenant_dir, persona_path, control=False):
         return
     if not any(rules.splitlines()[0] in content for rules in WORKSPACE_RULES.values()):
         language = next(
-            (lang for hint, lang in WORKSPACE_RULES_LANGUAGE_HINTS if hint in content), "ru",
+            (lang for hint, lang in WORKSPACE_RULES_LANGUAGE_HINTS if hint in content), current_language.get(),
         )
         marker = os.path.join(tenant_dir, ".persona_default_sha256")
         try:

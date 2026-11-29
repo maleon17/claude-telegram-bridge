@@ -26,7 +26,7 @@ from runtime import (
     tenant_persona_path, ensure_tenant_control, remove_tenant_control,
 )
 from state_store import (
-    _set_chat_language, clear_pending_prompt, clear_session, delegate_key, fetch_account_limits,
+    _set_chat_language, clear_pending_prompt, clear_session, default_language, delegate_key, fetch_account_limits,
     forget_isolated_ready, get_account_status, get_delegate_resume_selected, get_effort, get_language, get_model, get_pending_prompt, get_permission_mode,
     get_session, get_usage, get_voice_language, get_workspace, list_sessions, pop_delegate_request_id,
     pending_prompt_is_current,
@@ -276,7 +276,7 @@ def _delegate_error(chat_id, text, request_id=None):
     else:
         write_last_turn(chat_id, text, delegated=True)
 
-COMMANDS = tuple(COMMAND_DESCRIPTIONS["ru"].items())
+COMMANDS = tuple(COMMAND_DESCRIPTIONS["en"].items())
 _whitelist_pending = {}
 _stranger_notified = {}
 _stranger_ids = set()
@@ -359,7 +359,8 @@ _wl_notes = {}
 _wl_usernames = {}
 
 
-def notify_stranger(msg):
+def notify_stranger(msg, state):
+    _set_chat_language(state, OWNER_ID)
     value = msg.get("from", {}).get("id")
     if str(msg.get("chat", {}).get("id")) != str(value):
         return
@@ -535,6 +536,7 @@ def _wl_delete(value, erase):
 
 
 def _handle_whitelist_callback(cq, state):
+    _set_chat_language(state, OWNER_ID)
     message = cq.get("message", {}) or {}
     chat_id, message_id = message.get("chat", {}).get("id"), message.get("message_id")
     _wl_ctx.edit = (chat_id, message_id) if chat_id and message_id is not None else None
@@ -817,7 +819,7 @@ def _finish_local_bot_api_setup(chat_id, status, error=None):
     request_restart(chat_id)
 
 
-def _run_local_bot_api_install(chat_id, api_id=None, api_hash=None, language="ru"):
+def _run_local_bot_api_install(chat_id, api_id=None, api_hash=None, language="en"):
     """Run the installer and irreversible switch off the intake worker thread."""
     current_language.set(language)
     status = {"chat_id": chat_id, "message_id": None}
@@ -1185,6 +1187,8 @@ def handle_command(chat_id, text, state, offset=None, from_id=None, received_at=
         set_language(state, chat_id, code)
         current_language.set(code)
         set_chat_commands(chat_id, code)
+        if str(chat_id) == str(OWNER_ID):
+            register_commands(state)
         progress = send_message(chat_id, t('language_progress'))
         try:
             if _persona_is_default(chat_id):
@@ -1657,6 +1661,7 @@ def set_chat_commands(chat_id, language):
 
 
 def register_commands(state=None):
+    default = default_language(state) if state is not None else "en"
     for language in COMMAND_DESCRIPTIONS:
         payload = _command_payload(language)
         for scope in (None, {"type": "all_private_chats"}):
@@ -1664,16 +1669,14 @@ def register_commands(state=None):
             if scope:
                 params["scope"] = scope
             tg_call("setMyCommands", params)
-            if language == "ru":
+            if language == default:
                 tg_call("setMyCommands", {**payload, **({"scope": scope} if scope else {})})
     if state is not None:
         for chat_id, data in state.items():
             if str(chat_id).isdecimal() and isinstance(data, dict):
-                language = data.get("language", "ru")
-                if language in COMMAND_DESCRIPTIONS:
-                    set_chat_commands(int(chat_id), language)
+                set_chat_commands(int(chat_id), get_language(state, chat_id))
         if str(OWNER_ID) not in state:
-            set_chat_commands(OWNER_ID, "ru")
+            set_chat_commands(OWNER_ID, default)
 
 
 def _run_turn_thread(

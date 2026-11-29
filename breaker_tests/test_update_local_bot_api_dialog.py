@@ -39,7 +39,7 @@ def main():
     handlers._start_local_bot_api_install = lambda chat_id, api_id, api_hash: installs.append(
         (chat_id, api_id, api_hash)
     )
-    state = {"1000000001": {"account_status": "ready"}}
+    state = {"1000000001": {"account_status": "ready", "language": "ru"}}
     try:
         assert handlers.handle_command("1000000001", "/update", state)
         assert "Включить приём файлов до 2 ГБ" in messages[-1][1]

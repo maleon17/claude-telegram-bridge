@@ -1,4 +1,4 @@
-"""The string catalog formats exactly, falls back to ru, and fails loudly.
+"""The string catalog formats exactly, falls back to en, and fails loudly.
 
 Run directly with:
     python3 breaker_tests/test_strings.py
@@ -38,9 +38,9 @@ ALLOWED_IDENTICAL = {
 
 
 def main():
-    assert t("handlers_handle_persona_reply_2", value0="таймаут") == \
+    assert t("handlers_handle_persona_reply_2", lang="ru", value0="таймаут") == \
         "Не удалось прочитать файл персоны: таймаут"
-    assert t("handlers_handle_command_17", value0="model-x", value1="Список") == \
+    assert t("handlers_handle_command_17", lang="ru", value0="model-x", value1="Список") == \
         "Модель «model-x» недоступна.\n\nСписок"
 
     try:
@@ -50,7 +50,7 @@ def main():
     else:
         raise AssertionError("t() must raise KeyError for a key missing even from ru")
 
-    assert t("handlers_handle_command_4", lang="xx") == STRINGS["ru"]["handlers_handle_command_4"]
+    assert t("handlers_handle_command_4", lang="xx") == STRINGS["en"]["handlers_handle_command_4"]
     source = STRINGS["ru"]
     formatter = Formatter()
     assert set(COMMAND_DESCRIPTIONS) == set(STRINGS)

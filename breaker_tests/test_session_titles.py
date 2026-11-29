@@ -162,12 +162,15 @@ def test_digest_ignores_reminder():
 
 
 def test_footer():
+    from strings import current_language
+    current_language.set("ru")
     chat = "1000000002"
+    state = {"1000000001": {"language": "ru"}}
     ts = {"current_session_id": SID, "last_usage": {"input_tokens": 5, "output_tokens": 2}}
-    footer = chat_process._format_turn_footer({}, chat, ts)
+    footer = chat_process._format_turn_footer(state, chat, ts)
     assert footer == "Токены: in: 5, out: 2 · сессия: e5b211d6"
-    assert chat_process._format_turn_footer({}, chat, {**ts, "current_session_id": None}) == "Токены: in: 5, out: 2"
-    delegated = {chat: {"pending_delegator_session_id": SID2}}
+    assert chat_process._format_turn_footer(state, chat, {**ts, "current_session_id": None}) == "Токены: in: 5, out: 2"
+    delegated = {**state, chat: {"pending_delegator_session_id": SID2}}
     footer = chat_process._format_turn_footer(delegated, chat, ts)
     assert footer.count("e5b211d6") == 1 and "· сессия:" not in footer
 

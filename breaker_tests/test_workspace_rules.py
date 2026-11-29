@@ -59,7 +59,7 @@ def main():
     # A brand-new tenant gets it from the stock persona, not appended twice.
     tenant = runtime.account_dir(5151)
     persona = _read(os.path.join(tenant, "CLAUDE.md"))
-    assert persona.count("## Рабочая папка") == 1
+    assert persona.count("## Working folder") == 1
     assert os.path.exists(os.path.join(tenant, ".workspace_rules_seeded"))
     assert _read(os.path.join(tenant, ".persona_default_sha256")).strip() == _sha(persona)
 
@@ -79,14 +79,14 @@ def main():
     tenant = _old_tenant(7171, "My own rules.\n", default_marker=False)
     runtime.account_dir(7171)
     persona = _read(os.path.join(tenant, "CLAUDE.md"))
-    assert persona.startswith("My own rules.\n") and runtime.WORKSPACE_RULES["ru"] in persona
+    assert persona.startswith("My own rules.\n") and runtime.WORKSPACE_RULES["en"] in persona
     assert not os.path.exists(os.path.join(tenant, ".persona_default_sha256"))
 
     # Removing the section afterwards is respected: it is offered only once.
     with open(os.path.join(tenant, "CLAUDE.md"), "w", encoding="utf-8") as handle:
         handle.write("My own rules.\n")
     runtime.account_dir(7171)
-    assert "## Рабочая папка" not in _read(os.path.join(tenant, "CLAUDE.md"))
+    assert "## Working folder" not in _read(os.path.join(tenant, "CLAUDE.md"))
 
     # The owner's home directory is the owner's business: never appended.
     os.makedirs(os.path.join(TMP, ".claude"))

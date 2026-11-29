@@ -20,14 +20,18 @@ DELEGATE_KEY_PREFIX = "delegate:"
 
 
 def _chat_state(state, chat_id):
-    """Return a mutable per-chat entry with the phase-1 language default."""
-    entry = state.setdefault(str(chat_id), {})
-    entry.setdefault("language", "ru")
-    return entry
+    """Return a mutable per-chat entry without fixing its inherited language."""
+    return state.setdefault(str(chat_id), {})
+
+
+def default_language(state):
+    owner_language = state.get(str(OWNER_ID), {}).get("language")
+    return owner_language if owner_language in ("en", "ru", "uk", "kk", "de") else "en"
 
 
 def get_language(state, chat_id):
-    return state.get(str(chat_id).removeprefix(DELEGATE_KEY_PREFIX), {}).get("language", "ru")
+    language = state.get(str(chat_id).removeprefix(DELEGATE_KEY_PREFIX), {}).get("language")
+    return language if language in ("en", "ru", "uk", "kk", "de") else default_language(state)
 
 
 def _set_chat_language(state, chat_id):

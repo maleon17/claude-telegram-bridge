@@ -51,6 +51,7 @@ def _prepare_owner_home():
 
 
 def main():
+    state = {str(runtime.OWNER_ID): {"language": "ru"}}
     assert hasattr(handlers, "handle_persona_reply"), "/persona reply handler is missing"
     _prepare_owner_home()
     owner_dir = runtime.account_dir(runtime.OWNER_ID)
@@ -87,7 +88,7 @@ def main():
     ) or {"ok": True, "result": {"message_id": 99}}
     try:
         _write(persona_path, "small current persona")
-        assert handlers.handle_command(runtime.OWNER_ID, "/persona", {})
+        assert handlers.handle_command(runtime.OWNER_ID, "/persona", state)
         # account_dir() idempotently appends the send-telegram-file section
         # (marker-guarded) on every call, including this read -- the owner's
         # own content must still come through unmodified, as a prefix. Each
@@ -104,7 +105,7 @@ def main():
         assert open(persona_path, encoding="utf-8").read() == "replacement text"
 
         _write(persona_path, "x" * (runtime.MAX_MSG_LEN + 1))
-        assert handlers.handle_command(runtime.OWNER_ID, "/persona", {})
+        assert handlers.handle_command(runtime.OWNER_ID, "/persona", state)
         assert documents[-1][1].startswith("x" * (runtime.MAX_MSG_LEN + 1))
         assert documents[-1][2] == "Текущая персона"
         assert "/persona reset" in sent[-1][1]
@@ -137,7 +138,7 @@ def main():
         assert open(persona_path, encoding="utf-8").read() == before
         assert "пуст" in sent[-1][1].lower()
 
-        assert handlers.handle_command(runtime.OWNER_ID, "/persona reset", {})
+        assert handlers.handle_command(runtime.OWNER_ID, "/persona reset", state)
         expected = open(os.path.join(ROOT, "personality.example.md"), encoding="utf-8").read()
         assert open(persona_path, encoding="utf-8").read() == expected
     finally:

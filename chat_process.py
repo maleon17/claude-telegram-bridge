@@ -376,7 +376,7 @@ def _flush_draft(chat_id, ts, force=False):
         ts["last_draft_edit"] = now
 
 
-def _compact_draft_watchdog(chat_id, ts, language="ru"):
+def _compact_draft_watchdog(chat_id, ts, language="en"):
     """Refreshes the "🗜 Сжимаю контекст..." progress message every 15s
     with an updated elapsed-time counter for as long as a real compaction
     is running (a real persisted message -- see _flush_draft -- doesn't

@@ -84,6 +84,7 @@ def record(chat_id, active=False):
 
 def main():
     chat_id = "1000000002"
+    state = {"1000000001": {"language": "ru"}}
     calls, prompts = [], []
     next_id = [100]
     arrival_edit = threading.Event()
@@ -104,8 +105,8 @@ def main():
         with runtime.intake_lock:
             runtime.intake_active.add(chat_id)
             for item in items:
-                bridge._enqueue_intake(item, {})
-        bridge._intake_worker(chat_id, {})
+                bridge._enqueue_intake(item, state)
+        bridge._intake_worker(chat_id, state)
 
     with ExitStack() as stack:
         stack.enter_context(Replace(bridge, tg_call=tg_call,
@@ -143,10 +144,10 @@ def main():
             assert len(calls) == before + 1
             with runtime.intake_lock:
                 runtime.intake_active.add(chat_id)
-                bridge._enqueue_intake(message(chat_id, "four"), {})
+                bridge._enqueue_intake(message(chat_id, "four"), state)
             assert arrival_edit.wait(2), calls
             assert calls[-1][1]["text"] == "📥 Загружаю вложение (3/4)…"
-            bridge._intake_worker(chat_id, {})
+            bridge._intake_worker(chat_id, state)
             assert calls[-1][1]["text"] == "📥 Загружаю вложение (4/4)…"
 
             # A warm process already has its next accumulator. It adopts the
@@ -155,7 +156,7 @@ def main():
             with runtime.chat_procs_lock:
                 runtime.chat_procs[chat_id] = live
             before_sends = len([1 for method, _ in calls if method == "sendMessage"])
-            chat_process.send_turn_to_chat_process(chat_id, "new turn", {})
+            chat_process.send_turn_to_chat_process(chat_id, "new turn", state)
             assert live["ts"]["progress_msg_id"] == 101
             chat_process._flush_draft(chat_id, live["ts"], force=True)
             assert calls[-1][0] == "editMessageText" and calls[-1][1]["message_id"] == 101
@@ -175,7 +176,7 @@ def main():
             with Replace(chat_process.subprocess, Popen=lambda *_a, **_kw: FakeProc()), \
                     Replace(chat_process.threading, Thread=FakeThread):
                 chat_process.send_turn_to_chat_process(
-                    chat_id, "fresh turn", {}, workspace=TMP, config_dir=TMP,
+                    chat_id, "fresh turn", state, workspace=TMP, config_dir=TMP,
                 )
             fresh = runtime.chat_procs[chat_id]
             assert fresh["ts"]["progress_msg_id"] == 102
@@ -188,7 +189,7 @@ def main():
             enqueue_all([message(chat_id, "injected")])
             active = record(chat_id, active=True)
             with Replace(chat_process, _ensure_chat_process=lambda *_a, **_kw: active):
-                chat_process.send_turn_to_chat_process(chat_id, "injection", {})
+                chat_process.send_turn_to_chat_process(chat_id, "injection", state)
             assert calls[-1] == ("editMessageText", {
                 "chat_id": chat_id, "message_id": 103,
                 "text": STRINGS["ru"]["chat_process_attachment_merged"],
@@ -210,10 +211,10 @@ def main():
             calls.clear()
             with Replace(bridge, download_telegram_file=slow_download):
                 with runtime.intake_lock:
-                    bridge._enqueue_intake(message(other_chat, "slow"), {})
+                    bridge._enqueue_intake(message(other_chat, "slow"), state)
                 assert started.wait(2)
                 with runtime.intake_lock:
-                    bridge._enqueue_intake(message(other_chat, "later"), {})
+                    bridge._enqueue_intake(message(other_chat, "later"), state)
                 deadline = time.monotonic() + 2
                 while not any(p.get("text") == "📥 Загружаю вложение (0/2)…"
                               for method, p in calls if method == "editMessageText"):
@@ -253,6 +254,7 @@ def main():
 
 
 def test_orphaned_batches():
+    state = {"1000000001": {"language": "ru"}}
     calls, prompts = [], []
     next_id = [200]
     now = [1000.0]
@@ -271,8 +273,8 @@ def test_orphaned_batches():
     def enqueue(chat_id, msg):
         with runtime.intake_lock:
             runtime.intake_active.add(chat_id)
-            bridge._enqueue_intake(msg, {})
-        bridge._intake_worker(chat_id, {})
+            bridge._enqueue_intake(msg, state)
+        bridge._intake_worker(chat_id, state)
 
     with ExitStack() as stack:
         stack.enter_context(Replace(bridge, tg_call=fake_tg_call,
@@ -324,7 +326,7 @@ def test_orphaned_batches():
             # /stop uses the same cancellation path before acknowledging it.
             runtime.pending_batches[cancel_chat] = ['another pending prompt']
             with Replace(bridge, send_message=lambda *_a, **_kw: {'ok': True}):
-                bridge._handle_urgent_stop(cancel_chat, {})
+                bridge._handle_urgent_stop(cancel_chat, state)
             assert cancel_chat not in runtime.pending_batches
             assert cancel_chat not in runtime.attachment_statuses
             assert ('deleteMessage', {'chat_id': cancel_chat, 'message_id': 204}) in calls

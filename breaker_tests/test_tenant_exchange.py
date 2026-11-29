@@ -151,7 +151,7 @@ def main():
         runtime.ensure_tenant_control(tenant)
         runtime.ensure_tenant_control(tenant)
         persona = Path(runtime.tenant_persona_path(tenant)).read_text()
-        assert persona.count(runtime.FILE_SEND_AGENTS_MARKER) == 1
+        assert "send_telegram_file" in persona and runtime.FILE_SEND_AGENTS_MARKER not in persona
         assert set(json.loads(Path(runtime.tenant_mcp_path(tenant)).read_text())["mcpServers"]) == {
             "send-telegram-file"}
         with patch.dict(os.environ, {"BRIDGE_ISOLATED_MCP_DIR": str(TMP)}):
