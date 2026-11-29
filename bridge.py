@@ -71,7 +71,7 @@ _watched_tenants = set()
 
 
 def _login_reminder_pass(state, now=None):
-    """Send one reminder per refresh expiry value for each ready account."""
+    """Send one reminder per refresh expiry value for each recorded account."""
     now = time.time() if now is None else now
     registered = people.load()["people"]
     chat_ids = sorted({str(OWNER_ID)} | {
@@ -79,7 +79,7 @@ def _login_reminder_pass(state, now=None):
     })
     for chat_id in chat_ids:
         try:
-            if get_account_status(state, chat_id) != "ready":
+            if chat_id not in state or state[chat_id].get("account_status") == "awaiting_code":
                 continue
             kind, _ = tenant_target(chat_id)
             result = tenant_tool_json(chat_id, kind, "login-expiry")

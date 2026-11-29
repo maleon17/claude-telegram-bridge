@@ -47,12 +47,13 @@ class ReminderTests(unittest.TestCase):
     NOW = 1_800_000_000
 
     def setUp(self):
-        self.state = {"1": {"language": "en"}, "2": {"language": "uk"},
-                      "3": {"language": "ru"}, "4": {"language": "de"}}
+        self.state = {"1": {"language": "en", "account_status": "ready"},
+                      "2": {"language": "uk", "account_status": "ready"},
+                      "3": {"language": "ru", "account_status": "ready"},
+                      "4": {"language": "de"}}
         self.records = {"2": {"enabled": True}, "3": {"enabled": True},
                         "4": {"enabled": False}}
         self.expiries = {"1": None, "2": self.NOW + 3600, "3": None}
-        self.ready = {"1", "2", "3"}
         self.sent = []
         self.saved = []
         self.checked = []
@@ -78,8 +79,6 @@ class ReminderTests(unittest.TestCase):
         self.patches = [
             patch.object(bridge, "OWNER_ID", "1"),
             patch.object(bridge.people, "load", return_value={"people": self.records}),
-            patch.object(bridge, "get_account_status", side_effect=lambda state, cid:
-                         "ready" if cid in self.ready else None),
             patch.object(bridge, "tenant_target", return_value=("main", "bridge")),
             patch.object(bridge, "tenant_tool_json", side_effect=tool),
             patch.object(bridge, "tg_call", side_effect=telegram),
@@ -117,15 +116,56 @@ class ReminderTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 4)
         self.assertEqual(self.state["2"]["login_reminded_for"], self.NOW + 100)
 
+    def test_expired_with_no_ready_status(self):
+        self.expiries["2"] = self.NOW - 1
+        for status_present in (True, False):
+            with self.subTest(status_present=status_present):
+                self.sent.clear()
+                self.checked.clear()
+                self.state["2"].pop("login_reminded_for", None)
+                if status_present:
+                    self.state["2"]["account_status"] = None
+                else:
+                    self.state["2"].pop("account_status", None)
+                self.run_pass()
+                self.run_pass()
+                self.assertEqual([str(item["chat_id"]) for item in self.sent], ["2", "1"])
+                self.assertIn("Термін входу", self.sent[0]["text"])
+                self.assertIn("already expired", self.sent[1]["text"])
+                self.assertEqual(self.state["2"]["login_reminded_for"], self.expiries["2"])
+                self.assertEqual(self.checked, ["1", "2", "3", "1", "2", "3"])
+
+    def test_awaiting_code_skips_expiry_check(self):
+        self.state["2"]["account_status"] = "awaiting_code"
+        self.expiries["2"] = self.NOW - 1
+        self.run_pass()
+        self.assertEqual(self.checked, ["1", "3"])
+        self.assertEqual(self.sent, [])
+
+    def test_no_state_record_skips_expiry_check(self):
+        del self.state["2"]
+        self.expiries["2"] = self.NOW - 1
+        self.run_pass()
+        self.assertEqual(self.checked, ["1", "3"])
+        self.assertEqual(self.sent, [])
+        self.assertNotIn("2", self.state)
+
+    def test_no_credentials_with_state_record_sends_nothing(self):
+        self.state["2"]["account_status"] = None
+        self.expiries["2"] = None
+        self.run_pass()
+        self.assertEqual(self.checked, ["1", "2", "3"])
+        self.assertEqual(self.sent, [])
+
     def test_null_unready_disabled_and_tool_error_do_not_block_other_people(self):
-        self.ready.remove("2")
+        self.state["2"]["account_status"] = "awaiting_code"
         self.expiries["3"] = self.NOW + 300
         self.run_pass()
         self.assertEqual(self.checked, ["1", "3"])
         self.assertEqual([str(item["chat_id"]) for item in self.sent], ["3", "1"])
         self.sent.clear()
         self.checked.clear()
-        self.ready.add("2")
+        self.state["2"]["account_status"] = "ready"
         self.expiries["2"] = "error"
         self.run_pass()
         self.assertEqual(self.checked, ["1", "2", "3"])
