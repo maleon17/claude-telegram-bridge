@@ -37,7 +37,8 @@ def servers_for(role):
     with patch.object(broker, "server_definitions", return_value=DEFS), \
             patch.object(broker, "tenant_grants", return_value=GRANTS), \
             patch.object(runtime, "ensure_tenant", return_value=info), \
-            patch.object(runtime, "codex_bridge_dir", return_value=None):
+            patch.object(runtime, "codex_bridge_dir", return_value=None), \
+            patch.object(runtime.socket, "create_connection"):
         return runtime._isolated_mcp_servers("1000000002")
 
 

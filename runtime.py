@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -39,6 +40,12 @@ BRIDGE_TENANT_PROVISION = os.environ.get("BRIDGE_TENANT_PROVISION", "/usr/local/
 BRIDGE_TENANT_RUN = os.environ.get("BRIDGE_TENANT_RUN", "/usr/local/sbin/tenant-run")
 _tenant_cache = {}
 _tenant_cache_lock = threading.Lock()
+_mcp_probe_cache = {}
+_mcp_probe_pending = {}
+_mcp_probe_logged = {}
+_mcp_probe_lock = threading.Lock()
+_MCP_PROBE_TIMEOUT = 1.5
+_MCP_PROBE_TTL = 20
 
 
 class TenantUnavailable(RuntimeError):
@@ -137,6 +144,67 @@ def _atomic_control_write(path, contents, mode):
             os.unlink(temporary)
 
 
+def _direct_http_reachable(url):
+    """Probe a direct HTTP server's TCP endpoint without exposing its URL in errors."""
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port if parsed.port is not None else {"http": 80, "https": 443}.get(parsed.scheme)
+    except ValueError:
+        return False, "invalid URL port"
+    if parsed.scheme not in ("http", "https") or not host or not port:
+        return False, "invalid HTTP endpoint"
+
+    key = (host, port)
+    with _mcp_probe_lock:
+        cached = _mcp_probe_cache.get(key)
+        if cached and cached[2] > time.monotonic():
+            return cached[0], cached[1]
+        pending = _mcp_probe_pending.get(key)
+        if pending is None:
+            pending = threading.Event()
+            _mcp_probe_pending[key] = pending
+            probe = True
+        else:
+            probe = False
+    if not probe:
+        if not pending.wait(_MCP_PROBE_TIMEOUT):
+            return False, "connection check timed out"
+        with _mcp_probe_lock:
+            cached = _mcp_probe_cache.get(key)
+            return (cached[0], cached[1]) if cached else (False, "connection check failed")
+
+    reachable, reason = False, "TCP connection failed"
+    try:
+        with socket.create_connection(key, timeout=_MCP_PROBE_TIMEOUT):
+            reachable, reason = True, ""
+    except (TimeoutError, socket.timeout):
+        reachable, reason = False, "connection timed out"
+    except ConnectionRefusedError:
+        reachable, reason = False, "connection refused"
+    except socket.gaierror:
+        reachable, reason = False, "DNS lookup failed"
+    except OSError:
+        reachable, reason = False, "TCP connection failed"
+    except Exception:
+        reachable, reason = False, "connection check failed"
+    finally:
+        with _mcp_probe_lock:
+            _mcp_probe_cache[key] = (reachable, reason, time.monotonic() + _MCP_PROBE_TTL)
+            _mcp_probe_pending.pop(key, None)
+            pending.set()
+    return reachable, reason
+
+
+def _log_unreachable_mcp(name, reason):
+    with _mcp_probe_lock:
+        now = time.monotonic()
+        if _mcp_probe_logged.get(name, 0) > now:
+            return
+        _mcp_probe_logged[name] = now + _MCP_PROBE_TTL
+    print(f"MCP server {name} unreachable, skipped for this start: {reason}", flush=True)
+
+
 def _isolated_mcp_servers(chat_id):
     """Single allowlist for isolated tenant MCP servers."""
     directory = os.environ.get("BRIDGE_ISOLATED_MCP_DIR", "/opt/telegram-ai/mcp")
@@ -169,6 +237,11 @@ def _isolated_mcp_servers(chat_id):
                 # phone-control MCP that returns screenshots), so it is not proxied through the bridge.
                 direct = direct_definition(definitions[name]) if admin else None
                 if direct:
+                    if direct["type"] == "http":
+                        reachable, reason = _direct_http_reachable(direct["url"])
+                        if not reachable:
+                            _log_unreachable_mcp(name, reason)
+                            continue
                     servers[name] = direct
             elif os.path.isfile(broker_script):
                 servers[name] = {"type": "stdio", "command": "/usr/bin/python3", "args": [broker_script],
