@@ -130,6 +130,8 @@ def main():
             patch.object(handlers, "__file__", str(TMP / "handlers.py")), \
             patch.object(people, "admins", return_value=set()), \
             patch.object(handlers, "ensure_tenant", return_value={"id": OTHER}), \
+            patch.object(handlers.subprocess, "run", side_effect=lambda argv, **_kwargs: subprocess.CompletedProcess(
+                argv, 2, "", f"tenant-provision: user t{argv[-1]} does not exist")), \
             patch.object(handlers, "_wl_lock", return_value=(True, "")), \
             patch.object(people, "grant_admin", return_value=(True, "ok")), \
             patch.object(people, "revoke_admin", return_value=(True, "ok")):

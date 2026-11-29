@@ -404,13 +404,35 @@ def _wl_finish_add(value, admin):
         ok, role_result = people.grant_admin(value)
         if not ok:
             return t("wl_role_failed", id=value, error=role_result)
+    tenant_failed = False
     try:
+        unlock = subprocess.run(["sudo", "-n", "/usr/local/sbin/tenant-provision", "unlock", value],
+                                capture_output=True, text=True, timeout=120)
+        if unlock.returncode:
+            detail = (unlock.stderr or unlock.stdout).strip()
+            # a person without a tenant yet is normal; the user prefix is configurable, so match the meaning
+            if not (detail.startswith("tenant-provision: user ") and detail.endswith(f"{value} does not exist")):
+                raise TenantUnavailable(detail[:300] or "tenant unlock failed")
+            was_locked = False
+        else:
+            result = json.loads(unlock.stdout)
+            if (not isinstance(result, dict) or result.get("id") != value or result.get("kind") != "main"
+                    or result.get("unlocked") is not True or not isinstance(result.get("was_locked"), bool)):
+                raise TenantUnavailable("invalid tenant unlock result")
+            was_locked = result["was_locked"]
         info = ensure_tenant(value, "main")
-        tenant_result = t("wl_tenant_created") if info else t("wl_tenant_failed", error="empty result")
-    except TenantUnavailable as exc:
+        if info:
+            tenant_result = t("wl_tenant_restored" if was_locked else "wl_tenant_created")
+        else:
+            tenant_failed = True
+            tenant_result = t("wl_tenant_failed", error="empty result")
+    except (TenantUnavailable, OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        tenant_failed = True
         tenant_result = t("wl_tenant_failed", error=str(exc))
     _wl_stranger_forget(value)
     if already:
+        if tenant_failed:
+            return tenant_result
         return t("wl_role_changed", id=value, role="admin")
     return t("wl_added", id=value, role="admin" if admin else "member", result=tenant_result)
 
