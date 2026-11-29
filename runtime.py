@@ -493,9 +493,9 @@ DRAINING_TEXT = t('runtime_module_1')
 # set of chats whose intake worker is currently running.
 intake_queues = {}
 intake_active = set()
-# A local-mode download status bubble is created by bridge.py before the
-# debounced prompt reaches Claude.  The reader consumes this ID when it makes
-# the next turn accumulator, so its normal progress card edits that bubble.
+# Local-mode attachment status is shared by the chat's intake queue and its
+# eventual turn.  All fields and pending IDs are guarded by the same lock.
+attachment_statuses = {}
 pending_progress_msg_ids = {}
 pending_progress_lock = threading.Lock()
 # Mutable box so the restart-watcher background thread (see

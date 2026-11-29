@@ -89,7 +89,9 @@ def main():
 
     sent, prompts, edits = [], [], []
     old_pending = dict(runtime.pending_progress_msg_ids)
+    old_statuses = dict(runtime.attachment_statuses)
     runtime.pending_progress_msg_ids.clear()
+    runtime.attachment_statuses.clear()
     message = {
         "chat": {"id": "42"}, "from": {"id": "1000000001"},
         "document": {"file_id": "doc", "file_name": "x.txt", "file_size": 1},
@@ -97,7 +99,7 @@ def main():
     try:
         with Replace(
             bridge,
-            send_message=lambda chat_id, text, *a, **k: sent.append((chat_id, text)) or {
+            tg_call=lambda method, params: sent.append((method, params)) or {
                 "ok": True, "result": {"message_id": 77},
             },
             download_telegram_file=lambda *a, **k: "/tmp/x.txt",
@@ -105,35 +107,42 @@ def main():
             route_prompt=lambda chat_id, prompt, state, **kw: prompts.append((chat_id, prompt)),
         ):
             bridge._process_message(message, {})
-        assert sent[0][1] == "📥 Загружаю вложение…"
+        assert sent[0] == ("sendMessage", {"chat_id": "42", "text": "📥 Загружаю вложение…"})
         assert "/tmp/x.txt" in prompts[0][1]
+        assert runtime.pending_progress_msg_ids["42"] == 77
         ts = chat_process._new_turn_accumulator({}, "42")
-        assert ts["progress_msg_id"] == 77
+        ts["progress_msg_id"] = runtime.pending_progress_msg_ids.pop("42")
+        ts["progress_attempted"] = True
         with Replace(chat_process, tg_call=lambda method, params, **k: edits.append((method, params)) or {"ok": True}):
             chat_process._flush_draft("42", ts, force=True)
         assert edits[0][0] == "editMessageText" and edits[0][1]["message_id"] == 77
     finally:
         runtime.pending_progress_msg_ids.clear()
         runtime.pending_progress_msg_ids.update(old_pending)
+        runtime.attachment_statuses.clear()
+        runtime.attachment_statuses.update(old_statuses)
     print("[5/6] download status is reused as the thinking card")
 
     sent, prompts = [], []
     failure = telegram_api.AttachmentDownloadError("too_big_for_cloud", "Файл не скачан: лимит 20 МБ.")
     with Replace(
         bridge,
+        tg_call=lambda method, params: {"ok": True, "result": {"message_id": 78}},
         send_message=lambda chat_id, text, *a, **k: sent.append(text) or {"ok": True},
         download_telegram_file=lambda *a, **k: (_ for _ in ()).throw(failure),
         handle_onboarding=lambda *a, **k: False,
         route_prompt=lambda chat_id, prompt, state, **kw: prompts.append(prompt),
     ):
         bridge._process_message(message, {})
-    assert sent[1] == str(failure)
+    assert sent[0] == str(failure)
     # The prompt note must carry the actual explanation, not the bare
     # machine-readable reason code -- Claude gets "лимит 20 МБ", not a
     # meaningless "too_big_for_cloud" token it has to guess at.
     assert "too_big_for_cloud" not in prompts[0]
     assert "[Файл не скачан: лимит 20 МБ." in prompts[0]
     assert "Не ищи его на диске.]" in prompts[0]
+    runtime.attachment_statuses.pop("42", None)
+    runtime.pending_progress_msg_ids.pop("42", None)
     print("[6/6] attachment failures reach both the user and Claude's prompt")
 
 

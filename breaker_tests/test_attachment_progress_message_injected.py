@@ -1,20 +1,11 @@
-"""A "downloading attachment" progress message must not orphan itself
-when the message is injected into an already-running turn.
-
-bridge.py sends a "downloading attachment..." status message, then stashes
-its message_id in pending_progress_msg_ids so the eventual turn can turn it
-into its own progress display. That recycling only happens in
-_new_turn_accumulator, which only runs when _ensure_chat_process spawns a
-FRESH process. If the target chat already has a live process, the prompt
-is injected (live-steering) into that in-progress turn instead, and no new
-accumulator ever runs -- the message would sit showing "downloading..."
-until an unrelated later turn happens to pick it up. _ensure_chat_process
-must finalize it itself on the reuse path.
-"""
+"""An attachment injected into an active turn finalizes its status bubble."""
 
 import os
 import sys
 import tempfile
+import io
+import time
+import threading
 
 
 TMP = tempfile.mkdtemp(prefix="breaker_attachment_progress_")
@@ -42,7 +33,14 @@ def main():
     original_tg_call = chat_process.tg_call
     chat_process.tg_call = lambda method, params: calls.append((method, params)) or {"ok": True}
     try:
-        record = {"proc": _FakeProc(), "signature": _signature()}
+        proc = _FakeProc()
+        proc.stdin = io.StringIO()
+        record = {
+            "proc": proc, "signature": _signature(),
+            "write_lock": threading.Lock(), "original_prompt": "already running",
+            "last_activity": time.time(), "started_monotonic": time.monotonic(),
+            "ts": chat_process._new_turn_accumulator({}, chat_id),
+        }
         with runtime.chat_procs_lock:
             runtime.chat_procs[chat_id] = record
 
@@ -50,10 +48,15 @@ def main():
         # a prompt gets injected into the already-live process.
         with runtime.pending_progress_lock:
             runtime.pending_progress_msg_ids[chat_id] = 555
-        got = chat_process._ensure_chat_process(
-            chat_id, None, None, None, None, None, {}, output_chat_id=987654,
-        )
-        assert got is record, "must reuse the live process, not spawn a new one"
+        old_title = chat_process.title_reminder_for_next_turn
+        old_record = chat_process.record_title_turn
+        chat_process.title_reminder_for_next_turn = lambda *a: False
+        chat_process.record_title_turn = lambda *a: None
+        try:
+            chat_process.send_turn_to_chat_process(chat_id, "attachment", {}, output_chat_id=987654)
+        finally:
+            chat_process.title_reminder_for_next_turn = old_title
+            chat_process.record_title_turn = old_record
         assert calls == [(
             "editMessageText",
             {
@@ -68,10 +71,9 @@ def main():
         # Case 2: the ordinary case -- no attachment, nothing pending, reuse
         # must not send a spurious edit.
         calls.clear()
-        got = chat_process._ensure_chat_process(
+        chat_process._ensure_chat_process(
             chat_id, None, None, None, None, None, {}, output_chat_id=987654,
         )
-        assert got is record
         assert calls == [], f"reuse without a pending progress message must not call the API, got {calls!r}"
     finally:
         chat_process.tg_call = original_tg_call

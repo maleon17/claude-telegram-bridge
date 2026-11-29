@@ -14,6 +14,7 @@ Copyright (c) 2025 Nous Research — see telegram_format.py.
 """
 
 import glob
+import contextvars
 import json
 import os
 import signal
@@ -34,7 +35,8 @@ from runtime import (
     FILE_SEND_RESULT_DIR, LOCAL_BOT_API, MAX_DOCUMENT_BYTES, OWNER_ID, RESTART_SIGNAL_FILE,
     SERVICE_NAME, WAKEUP_SIGNAL_DIR, busy_chats, chat_procs, chat_procs_lock, current_offset, draining,
     ensure_owner_mcp_config, intake_active, intake_lock, intake_queues,
-    pending_batches, pending_progress_lock, pending_progress_msg_ids, tenant_file_outbox,
+    attachment_statuses, pending_batches, pending_progress_lock, pending_progress_msg_ids,
+    tenant_file_outbox,
     TenantUnavailable, BRIDGE_ISOLATION, ensure_tenant, tenant_isolated,
 )
 from tenant_exchange import process_tenant_queue
@@ -48,7 +50,7 @@ from state_store import (
 )
 from chat_process import (
     _chat_proc_idle_reaper_loop, _pending_delivery_watcher_loop, _shutdown_chat_processes,
-    _stop_chat_process, write_request_result,
+    _discard_attachment_status, _stop_chat_process, write_request_result,
 )
 from handlers import (
     cancel_pending_batch, handle_callback_query, handle_command, handle_onboarding, handle_persona_reply,
@@ -674,7 +676,82 @@ def _wakeup_watcher_loop(state):
                 print(f"Could not process wakeup signal: {exc}", flush=True)
 
 
+DOWNLOAD_STATUS_EDIT_MIN_INTERVAL_S = 1.0
+STALE_BATCH_S = 15.0
+
+
+def _has_status_attachment(msg):
+    chat_id = msg["chat"]["id"]
+    return bool(LOCAL_BOT_API and (
+        msg.get("photo") or msg.get("document") or msg.get("voice")
+        or (msg.get("video") and tenant_isolated(chat_id))
+    ))
+
+
+def _update_download_status(chat_id, force=False):
+    """Show the count known to the intake queue; one bubble per pending turn."""
+    with pending_progress_lock:
+        batch = attachment_statuses.get(chat_id)
+        if batch is None:
+            return
+        text = (t('attachment_loading_progress', done=batch['done'], total=batch['total'])
+                if batch['total'] > 1 else t('attachment_loading'))
+        now = time.monotonic()
+        msg_id = batch['status_msg_id']
+        if msg_id is None:
+            result = tg_call('sendMessage', {'chat_id': chat_id, 'text': text})
+            if result.get('ok'):
+                batch['status_msg_id'] = (result.get('result') or {}).get('message_id')
+                batch['last_edit'] = now
+        elif force or now - batch['last_edit'] >= DOWNLOAD_STATUS_EDIT_MIN_INTERVAL_S:
+            tg_call('editMessageText', {
+                'chat_id': chat_id, 'message_id': msg_id, 'text': text,
+            })
+            batch['last_edit'] = now
+
+
+def _complete_download_status(chat_id, state):
+    with pending_progress_lock:
+        batch = attachment_statuses.get(chat_id)
+        if batch is None:
+            return
+        batch['done'] += 1
+        batch['last_activity'] = time.monotonic()
+        force = batch['done'] >= batch['total']
+        showing = batch['status_msg_id'] is not None
+    if showing:
+        _update_download_status(chat_id, force=force)
+    with pending_progress_lock:
+        batch = attachment_statuses.get(chat_id)
+        if batch and batch['status_msg_id'] is not None:
+            target_key = process_key_for_incoming(chat_id, state)
+            pending_progress_msg_ids[target_key] = batch['status_msg_id']
+
+
 def _process_message(msg, state):
+    """Process an intake item and finish its attachment count on every path."""
+    has_attachment = _has_status_attachment(msg)
+    completed = False
+    routed = False
+
+    def finish_status():
+        nonlocal completed
+        if has_attachment and not completed:
+            completed = True
+            _complete_download_status(msg['chat']['id'], state)
+
+    try:
+        routed = bool(_process_message_body(msg, state, finish_status))
+    finally:
+        finish_status()
+        if has_attachment and not routed:
+            _discard_attachment_status(
+                process_key_for_incoming(msg['chat']['id'], state), msg['chat']['id'],
+                preserve_pending=True,
+            )
+
+
+def _process_message_body(msg, state, finish_status):
     """Everything for one incoming message that may be slow (whitelist,
     commands, downloads, transcription, routing). Runs on the chat's intake
     worker thread, never on the getUpdates thread."""
@@ -777,11 +854,13 @@ def _process_message(msg, state):
             voice = None
             if not (text.strip() or caption.strip() or photo or document or video):
                 return
-        download_progress_msg_id = None
         if LOCAL_BOT_API and (photo or document or voice or video):
-            status = send_message(chat_id, t('bridge_process_message_10'))
-            if status.get("ok"):
-                download_progress_msg_id = (status.get("result") or {}).get("message_id")
+            with pending_progress_lock:
+                attachment_statuses.setdefault(chat_id, {
+                    'status_msg_id': None, 'total': 1, 'done': 0,
+                    'last_edit': 0.0, 'last_activity': time.monotonic(),
+                })
+            _update_download_status(chat_id)
         if photo:
             largest = photo[-1]
             try:
@@ -839,11 +918,8 @@ def _process_message(msg, state):
         if not prompt:
             return
 
-        if download_progress_msg_id is not None:
-            target_key = process_key_for_incoming(chat_id, state)
-            with pending_progress_lock:
-                pending_progress_msg_ids[target_key] = download_progress_msg_id
-        route_prompt(chat_id, prompt, state, received_at=received_at)
+        finish_status()
+        return route_prompt(chat_id, prompt, state, received_at=received_at) is not False
     except Exception:
         err = traceback.format_exc()[-1500:]
         print(err, flush=True)
@@ -897,6 +973,21 @@ def _enqueue_intake(msg, state):
     """Caller holds intake_lock. Messages of one chat are processed strictly
     in arrival order by a single worker; different chats run in parallel."""
     chat_id = msg["chat"]["id"]
+    if _has_status_attachment(msg):
+        _discard_attachment_status(chat_id, chat_id, stale_after=STALE_BATCH_S)
+        with pending_progress_lock:
+            batch = attachment_statuses.setdefault(chat_id, {
+                'status_msg_id': None, 'total': 0, 'done': 0,
+                'last_edit': 0.0, 'last_activity': time.monotonic(),
+            })
+            batch['total'] += 1
+            batch['last_activity'] = time.monotonic()
+            already_showing = batch['status_msg_id'] is not None
+        if already_showing:
+            context = contextvars.copy_context()
+            threading.Thread(
+                target=context.run, args=(_update_download_status, chat_id, True), daemon=True,
+            ).start()
     intake_queues.setdefault(chat_id, deque()).append(msg)
     if chat_id not in intake_active:
         intake_active.add(chat_id)
@@ -911,6 +1002,10 @@ def _intake_worker(chat_id, state):
             if not queue:
                 intake_queues.pop(chat_id, None)
                 intake_active.discard(chat_id)
+                with pending_progress_lock:
+                    batch = attachment_statuses.get(chat_id)
+                    if batch and batch['status_msg_id'] is None:
+                        attachment_statuses.pop(chat_id, None)
                 return
             msg = queue.popleft()
         try:

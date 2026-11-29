@@ -36,7 +36,8 @@ from state_store import (
     set_voice_language, set_workspace, set_language,
 )
 from chat_process import (
-    _stop_chat_process, send_turn_to_chat_process, write_last_turn, write_request_result,
+    _discard_attachment_status, _stop_chat_process, send_turn_to_chat_process,
+    write_last_turn, write_request_result,
 )
 from telegram_api import (
     download_telegram_file, edit_message, send_document, send_message, send_typing, tg_call,
@@ -1908,10 +1909,11 @@ def cancel_pending_batch(chat_id):
         timer = batch_timers.pop(chat_id, None)
         pending_batches.pop(chat_id, None)
         pending_batch_received.pop(chat_id, None)
-        pending_batch_output_chats.pop(chat_id, None)
+        telegram_chat_id = pending_batch_output_chats.pop(chat_id, None) or chat_id
         pending_batch_generations[chat_id] = pending_batch_generations.get(chat_id, 0) + 1
     if timer:
         timer.cancel()
+    _discard_attachment_status(chat_id, telegram_chat_id)
 
 
 def _flush_pending_batch(chat_id, state, generation):
@@ -2011,9 +2013,8 @@ def queue_prompt(chat_id, prompt, state, output_chat_id=None, received_at=None):
 def route_prompt(chat_id, prompt, state, received_at=None):
     process_key = process_key_for_incoming(chat_id, state)
     if process_key == chat_id:
-        queue_prompt(process_key, prompt, state, received_at=received_at)
-    else:
-        queue_prompt(process_key, prompt, state, output_chat_id=chat_id, received_at=received_at)
+        return queue_prompt(process_key, prompt, state, received_at=received_at)
+    return queue_prompt(process_key, prompt, state, output_chat_id=chat_id, received_at=received_at)
 
 
 def dispatch_turn(

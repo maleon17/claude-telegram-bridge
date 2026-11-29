@@ -12,12 +12,15 @@ from strings import current_language, t
 from runtime import (
     CHAT_PROC_IDLE_TIMEOUT_S, CLAUDE_BIN, EDIT_THROTTLE_S, EXTERNAL_RESULT_DIR, STATE_FILE,
     STATE_INSTANCE_NAME, THINKING_SPINNER_FRAMES, WORKDIR, busy_chats, chat_procs,
-    chat_procs_lock, claude_env, pending_progress_lock, pending_progress_msg_ids,
+    chat_procs_lock, claude_env, attachment_statuses, intake_lock, intake_queues,
+    pending_batches, pending_batches_lock, pending_progress_lock,
+    pending_progress_msg_ids,
     tenant_target, tenant_isolated, tenant_run_argv, tenant_file_outbox,
     session_title_prompt_path, SESSION_TITLE_NOTE,
 )
 from state_store import (
-    _set_chat_language, add_usage, clear_pending_prompt, get_pending_delegator, get_session,
+    _set_chat_language, add_usage, clear_pending_prompt, delegate_key,
+    get_pending_delegator, get_session,
     pending_deliveries, pop_delegate_request_id, reset_cost_warning_baseline,
     record_title_turn, set_pending_delegator, title_reminder_for_next_turn,
     set_pending_delivery, set_pending_prompt, set_session,
@@ -275,8 +278,6 @@ def _new_turn_accumulator(state, chat_id):
     """Fresh per-turn accumulator for _chat_reader_loop. One of these is
     live at a time per chat process; reset right after each delivered
     "result" event so state from one turn never bleeds into the next."""
-    with pending_progress_lock:
-        pending_progress_msg_id = pending_progress_msg_ids.pop(chat_id, None)
     return {
         "log_lines": [],
         "current_session_id": get_session(state, chat_id),
@@ -304,8 +305,8 @@ def _new_turn_accumulator(state, chat_id):
         "draft_res_blocks": [],  # list of (label, content)
         # message_id of the live progress message this turn (see
         # _flush_draft) -- None until the first flush sends it.
-        "progress_msg_id": pending_progress_msg_id,
-        "progress_attempted": pending_progress_msg_id is not None,
+        "progress_msg_id": None,
+        "progress_attempted": False,
         # Braille-spinner frame index (see THINKING_SPINNER_FRAMES) --
         # advances on every actual send/edit, purely cosmetic "still alive"
         # signal now that we no longer get Telegram's own native draft
@@ -671,7 +672,7 @@ def _chat_reader_loop(chat_id, state, record):
     _set_chat_language(state, record.get("telegram_chat_id", chat_id))
     proc = record["proc"]
     telegram_chat_id = record.get("telegram_chat_id", chat_id)
-    ts = _new_turn_accumulator(state, chat_id)
+    ts = record.get("ts") or _new_turn_accumulator(state, chat_id)
     record["ts"] = ts  # see _spinner_ticker_loop -- needs the CURRENT ts
 
     try:
@@ -902,11 +903,12 @@ def _chat_reader_loop(chat_id, state, record):
                     # process after its delegated result has been delivered.
                     _stop_chat_process(chat_id)
                     return
-                with chat_procs_lock:
-                    if chat_procs.get(chat_id, {}).get("proc") is proc:
-                        busy_chats.discard(chat_id)
-                ts = _new_turn_accumulator(state, chat_id)
-                record["ts"] = ts
+                with record["write_lock"]:
+                    ts = _new_turn_accumulator(state, chat_id)
+                    record["ts"] = ts
+                    with chat_procs_lock:
+                        if chat_procs.get(chat_id, {}).get("proc") is proc:
+                            busy_chats.discard(chat_id)
                 continue
     except Exception:
         print(f"chat_reader error ({chat_id}):\n" + traceback.format_exc()[-1500:], flush=True)
@@ -1015,6 +1017,7 @@ def _start_chat_process(
         "started_monotonic": time.monotonic(),
         "original_prompt": None,
         "write_lock": threading.Lock(),
+        "ts": _new_turn_accumulator(state, chat_id),
         "telegram_chat_id": telegram_chat_id,
         "delegated": delegated,
         "close_after_turn": bool(extra_env),
@@ -1048,17 +1051,46 @@ def _stop_chat_process(chat_id):
         pass
 
 
-def _finalize_orphaned_progress_message(chat_id, telegram_chat_id):
-    """A "downloading attachment" progress message (see bridge.py) is
-    normally recycled into the new turn's own progress message by
-    _new_turn_accumulator -- but that only runs when a FRESH process
-    starts. If chat_id already has a live process, this prompt is about
-    to be injected (live-steering) into that in-progress turn instead,
-    and no new accumulator will ever run to pick the message up -- left
-    alone it would sit showing "downloading..." for the rest of that
-    turn, however long it takes. Finalize it here instead."""
+def _take_attachment_progress_message(chat_id, telegram_chat_id):
+    """Transfer the current attachment bubble to a turn or injection."""
     with pending_progress_lock:
         msg_id = pending_progress_msg_ids.pop(chat_id, None)
+        batch = attachment_statuses.get(telegram_chat_id)
+        if batch and batch['status_msg_id'] == msg_id and msg_id is not None:
+            attachment_statuses.pop(telegram_chat_id, None)
+    return msg_id
+
+
+def _discard_attachment_status(chat_id, telegram_chat_id, stale_after=None, preserve_pending=False):
+    """Remove a completed bubble that no turn will take, or one left idle too long."""
+    process_keys = {chat_id, telegram_chat_id, delegate_key(telegram_chat_id)}
+    with intake_lock:
+        if intake_queues.get(telegram_chat_id):
+            return False
+        if preserve_pending:
+            with pending_batches_lock:
+                if any(pending_batches.get(key) for key in process_keys):
+                    return False
+        with pending_progress_lock:
+            batch = attachment_statuses.get(telegram_chat_id)
+            if not batch or batch['done'] < batch['total']:
+                return False
+            if stale_after is not None and time.monotonic() - batch['last_activity'] <= stale_after:
+                return False
+            msg_id = batch['status_msg_id']
+            attachment_statuses.pop(telegram_chat_id, None)
+            if msg_id is not None:
+                for key in process_keys:
+                    if pending_progress_msg_ids.get(key) == msg_id:
+                        pending_progress_msg_ids.pop(key, None)
+    if msg_id is not None:
+        tg_call('deleteMessage', {'chat_id': telegram_chat_id, 'message_id': msg_id})
+    return True
+
+
+def _finalize_orphaned_progress_message(chat_id, telegram_chat_id):
+    """Finish an attachment bubble injected into a turn already in progress."""
+    msg_id = _take_attachment_progress_message(chat_id, telegram_chat_id)
     if msg_id is not None:
         tg_call(
             "editMessageText",
@@ -1088,7 +1120,6 @@ def _ensure_chat_process(
         and record["proc"].poll() is None
         and record["signature"] == wanted_sig
     ):
-        _finalize_orphaned_progress_message(chat_id, output_chat_id or chat_id)
         return record
     if record:
         _stop_chat_process(chat_id)
@@ -1145,7 +1176,15 @@ def send_turn_to_chat_process(
         # that STARTED that turn, not whichever injection happened last.
         new_turn = record["original_prompt"] is None
         if new_turn:
+            progress_msg_id = _take_attachment_progress_message(chat_id, output_chat_id or chat_id)
+            if progress_msg_id is not None:
+                ts = record["ts"]
+                with ts["progress_lock"]:
+                    ts["progress_msg_id"] = progress_msg_id
+                    ts["progress_attempted"] = True
             record["original_prompt"] = prompt
+        else:
+            _finalize_orphaned_progress_message(chat_id, output_chat_id or chat_id)
         record["last_activity"] = time.time()
         encoded = json.dumps(msg) + "\n"
         if new_turn:
