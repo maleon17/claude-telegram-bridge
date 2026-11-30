@@ -59,11 +59,9 @@ def tenant_identity(chat_id):
 
 def tenant_target(chat_id):
     """Map a state key to its provision kind and tenant-run product."""
-    tenant_id, slot = tenant_identity(chat_id)
+    _, slot = tenant_identity(chat_id)
     if slot == "main":
         return "main", "bridge"
-    if tenant_id == str(OWNER_ID):
-        return "delegate", "bridge"
     return "main", "delegate"
 
 

@@ -35,7 +35,7 @@ def main():
     (TMP / "mcp" / "send_telegram_file_mcp.py").write_text("# installed")
     assert runtime.tenant_target(tenant) == ("main", "bridge")
     assert runtime.tenant_target("delegate:" + tenant) == ("main", "delegate")
-    assert runtime.tenant_target("delegate:" + owner) == ("delegate", "bridge")
+    assert runtime.tenant_target("delegate:" + owner) == ("main", "delegate")
     provision = lambda key, kind="main": {"home": str(home), "exchange": str(exchange)}
     with patch.object(runtime, "ensure_tenant", side_effect=provision), \
             patch.object(runtime, "codex_bridge_dir", return_value=TMP), \
@@ -49,7 +49,7 @@ def main():
         assert (exchange / "mcp.delegate.json").exists()
         assert runtime.account_dir(tenant, state_key="delegate:" + tenant) == str(home / ".claude-delegate")
         owner_argv = runtime.tenant_run_argv("delegate:" + owner, "delegate", args=("-p",))
-        assert owner_argv[4:8] == ["--kind", "delegate", "--product", "bridge"]
+        assert owner_argv[4:8] == ["--kind", "main", "--product", "delegate"]
         assert set(runtime._isolated_mcp_servers(tenant)) == {"send-telegram-file", "delegate-to-codex"}
         with patch.object(runtime, "codex_bridge_dir", return_value=None):
             assert set(runtime._isolated_mcp_servers(tenant)) == {"send-telegram-file"}

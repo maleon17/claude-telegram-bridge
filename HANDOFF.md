@@ -189,7 +189,7 @@ admin tenants have server-level sudo access.
 
 An ordinary isolated tenant's delegate uses the main tenant uid and workspace,
 with `--product delegate` selecting `.claude-delegate` for its separate login,
-sessions, and limits. The owner's delegate retains a separate uid. The main
+sessions, and limits; this includes the owner. The main
 process uses `persona.md` and `mcp.json` in `.exchange`; the delegate uses
 `persona.delegate.md` and `mcp.delegate.json` so their copies do not collide.
 The legacy background wakeup signal is unavailable in isolated processes.
