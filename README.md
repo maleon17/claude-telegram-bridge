@@ -143,8 +143,9 @@ absolute path shared with the bridge. The installer must create `queue/`,
 `queue/<uuid>.json`; the bridge writes the acceptance to `result/<uuid>.json`
 and copies the completed answer to `final/<uuid>.json`. Use a shared group
 (`telegram-relay`), mode `2770` on the directories, and mode `0660` on files.
-The bridge does not create or change these directories. With the variable unset
-or empty, delegation continues to use the bridge's local directories.
+The bridge does not create or change these directories. The bridge's local
+delegation directories keep working in every case (the peer bridge uses them);
+the shared directory is served in addition when the variable is set.
 
 Changes in who owns which userbot are picked up on the next restart.
 

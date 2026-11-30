@@ -97,8 +97,7 @@ class SharedDelegateTests(unittest.TestCase):
         final_path = self.shared / "final" / f"{request_id}.json"
         self.assertEqual(result["final"]["path"], str(final_path))
         self.assertTrue(result["final"]["consume"])
-        self.assertFalse(self.legacy_queue.exists())
-        self.assertFalse(self.legacy_result.exists())
+        self.assertEqual(list(self.legacy_result.iterdir()), [])
         self.assertEqual(len(self.copiers), 1)
         source = self.external / f"{request_id}.json"
         source.write_text(json.dumps({"ts": result["final"]["after_ts"] - 1,
@@ -117,6 +116,19 @@ class SharedDelegateTests(unittest.TestCase):
         self.assertEqual(json.loads(final_path.read_text()), payload)
         self.assertEqual(stat.S_IMODE(final_path.stat().st_mode), 0o660)
         self.assertFalse(source.exists())
+
+    def test_legacy_queue_is_still_served_when_shared_is_set(self):
+        self.shared_dirs()
+        self.legacy_queue.mkdir()
+        request_id, _ = self.request({"chat_id": 2, "text": "peer"}, self.legacy_queue)
+        start = self.run_one(str(self.shared))
+        self.assertEqual(start.call_count, 1)
+        result_path = self.legacy_result / f"{request_id}.json"
+        result = json.loads(result_path.read_text())
+        self.assertEqual(result["final"]["path"], str(self.external / f"{request_id}.json"))
+        self.assertEqual(stat.S_IMODE(result_path.stat().st_mode), 0o600)
+        self.assertEqual(list((self.shared / "result").iterdir()), [])
+        self.assertEqual(self.copiers, [])
 
     def test_refusal_does_not_start_copy(self):
         self.shared_dirs()

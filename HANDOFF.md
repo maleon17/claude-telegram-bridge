@@ -67,8 +67,9 @@ format in telegram-ai-core's README). There is no import-level coupling.
   and copies the final answer from its private external result store to
   `final/`. The installer owns these three directories: shared group
   `telegram-relay`, directory mode `2770`, file mode `0660`. The bridge does not
-  create or chmod them. An unset or empty variable keeps the local queue and
-  result paths.
+  create or chmod them. The local queue and result paths always keep working
+  (the peer bridge delegates through them); the shared queue is served in
+  addition.
 
 Each bridge also ships `bridge_exec.py`, a thin file-channel for scripts on
 the host: it drops a request into a file that *that running bridge* polls and
