@@ -21,16 +21,18 @@ You write to a bot; Claude Code works on the machine where your projects live �
 
 Each chat keeps one long-lived Claude Code process, so a conversation is a real, resumable session rather than a string of separate requests.
 
-Claude can name and rename a session with the bundled `isolation/tools/session-title`
-tool when an operator installs it at `/opt/telegram-ai/tools/session-title`. The
-bridge reminds Claude on the second and every tenth turn; `/sessions` shows the
-latest AI title unless a custom title exists. The token footer shows the first
-eight characters of the current session ID, without fetching its title.
+When the operator installs the bundled `isolation/tools/session-title` at
+`/opt/telegram-ai/tools/session-title`, Claude can name the current session.
+The bridge includes stable title guidance in the process configuration and
+adds a reminder to the user message on turn 2 and every tenth turn. `/sessions`
+prefers a custom title, then Claude's title, then the first question, and can
+show the last question alongside it. The answer footer shows the first eight
+characters of the session ID.
 
 ## What you get
 
 - **Real sessions** — `/new`, `/sessions`, `/resume`; sessions survive restarts.
-- **Watch it work** — one message is edited live with Claude's current step and tool output; the answer arrives separately.
+- **Watch it work** — one message is edited live with Claude's current step and tool output; the answer arrives separately. For a batch of incoming attachments, one status message shows the completed/total count and becomes the turn's progress card.
 - **Control from the phone** — model, effort, working folder and how much Claude may do without asking.
 - **Approve or deny** — in the stricter modes a risky action waits for your decision: the bot shows the blocked command and three buttons (allow once, allow for the session, deny).
 - **Files both ways** — photos and documents go in; results come back as attachments.
@@ -40,7 +42,7 @@ eight characters of the current session ID, without fetching its title.
 
 ## Install in three steps
 
-**You need:** a Linux server with `systemd` and Python 3, the [Claude Code CLI](https://claude.com/claude-code), a Claude subscription, and a bot token from [@BotFather](https://t.me/BotFather). Your numeric Telegram ID comes from [@userinfobot](https://t.me/userinfobot).
+**You need:** a Linux server with `systemd` and Python 3, the [Claude Code CLI](https://claude.com/claude-code), a Claude subscription, and a bot token from BotFather. Use a Telegram ID lookup bot to find your numeric ID.
 
 **1. Install the bot:**
 
@@ -80,6 +82,8 @@ The installer checks your bot token with Telegram, asks for your Telegram ID and
 
 New chats use the owner's current interface language, or English if the owner has not chosen one. A chat's own `/language` choice stays in effect.
 
+When a recorded Claude login is within 48 hours of its refresh-token expiry, the bridge sends one reminder for that expiry to the person and, for another person's login, a copy to the owner. It also reports an already expired login. This check uses the bundled `isolation/tools/login-expiry` and requires that tenant tool to be installed.
+
 ## Permission modes
 
 | Mode | Claude may… |
@@ -91,24 +95,25 @@ New chats use the owner's current interface language, or English if the owner ha
 
 `bypass` is convenient precisely because humans apparently enjoy giving autonomous software shell access at 2 AM. Use it only in trusted chats on a host you can afford to lose.
 
+When an action is blocked, the bot shows the command or tool input in a fenced code block and offers **Allow once**, **Allow for session**, and **Deny** buttons. `/approve`, `/approve session`, and `/deny` remain text fallbacks.
+
 ## Letting other people in
 
-The owner manages access with `/whitelist` in a private chat: list people, add a numeric Telegram ID or forward their message, then choose Member or Admin. Admin grants root-equivalent server privileges and requires a second confirmation. Unknown people trigger a once-per-day owner notification with Member, Admin, and Reject buttons. Rejected people are silenced for 30 days. New people should message the bot and run `/login` to connect **their own** Claude subscription; nobody shares billing, sessions, or context.
+The owner manages access with `/whitelist` in a private chat. Its menu has **List**, **Add**, **Rejected**, and **Close**. Add accepts a numeric Telegram ID or a forwarded message, then asks for Member or Admin. Admin grants root-equivalent server privileges and requires a second confirmation. An unknown person messaging the bot triggers an owner notification at most once per day, with Member, Admin, and Reject buttons. Rejected requests stay blocked for 30 days and appear in the Rejected menu. New people should run `/login` to connect **their own** Claude subscription; nobody shares billing, sessions, or context.
 
 Access is stored in `BRIDGE_PEOPLE_FILE` (default `/var/lib/telegram-people/people.json`) as `{"version":1,"people":{"<id>":{"added":"<iso>","added_by":"<id>","note":"","enabled":true,"rejected_until":null}}}`. The owner is always allowed. Roles are resolved through `tenant-role list`; they are not stored in this file. On first use, the bridge imports valid IDs from its existing `whitelist.txt` if `people.json` does not exist; it leaves the old file untouched. A read-only registry blocks changes and reports the error to the owner.
 
-Every chat lives in `accounts/<chat_id>/`. On your own first use, your existing persona (`~/.claude/CLAUDE.md`), MCP servers and past sessions are copied in — your credentials are not. Removing an ID blocks new messages; their data stays on disk until you delete it.
+Every chat lives in `accounts/<chat_id>/`. On your own first use, your existing persona (`~/.claude/CLAUDE.md`), MCP servers and past sessions are copied in — your credentials are not. Removing someone asks whether to **keep data** or **erase data**, with an extra confirmation for erasure. Both choices revoke access, then call `tenant-provision lock` to expire an existing tenant account. Keeping data leaves that account and its files in place; adding the person again calls `tenant-provision unlock` and reuses the tenant. After a successful lock, erasing calls `tenant-erase`, which archives the tenant data before removing the Unix account; the core backup job retains the final archive for 30 days. If erasure fails, the bridge records a removal request for an administrator to retry.
 
 > **Security:** when tenant isolation is off, users share the service's Linux user, and `bypass` gives Claude everything that user can do. Admin promotion through the bridge can grant root-equivalent access; restrict the owner chat and bot token accordingly.
 
 ## Tenant isolation (optional)
 
-Set `BRIDGE_ISOLATION=on` to run every allowed private chat under its tenant Unix user, including the owner and admins. The default is `BRIDGE_ISOLATION=off`. For an emergency exception, set `BRIDGE_ISOLATION_EXEMPT=<comma-separated Telegram IDs>`. To revert to the legacy allowlist, remove or move `people.json` and restore the intended IDs in `whitelist.txt` before starting the bridge; the next load imports them. Tests can override helper paths with `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN`.
+Set `BRIDGE_ISOLATION=on` to run every allowed private chat under its tenant Unix user, including the owner and admins. The code defaults to `off` until this is configured. `BRIDGE_ISOLATION_EXEMPT` accepts comma-separated Telegram IDs for emergency exceptions. Claude's bridge does not read `ISOLATED_TENANTS`; that setting belongs to the Codex bridge. To rebuild the registry from the legacy allowlist, remove or move `people.json` and restore the intended IDs in `whitelist.txt` before starting the bridge; the next load imports them.
 
-Removing someone with `/whitelist` locks their tenant and keeps its data. The optional data removal choice writes `data_removal_requests/<id>.json` for an administrator; this bridge does not erase tenant data.
 For an ordinary isolated tenant, `/login delegate` and delegated turns use the **same Unix uid** as the main chat, with a separate `.claude-delegate` config and a shared workspace. The owner's delegate retains its separate Unix uid. The delegate's persona and MCP copies in `.exchange` are `persona.delegate.md` and `mcp.delegate.json`; the main chat uses `persona.md` and `mcp.json`.
 
-This mode requires installed root-owned `tenant-provision` and `tenant-run` helpers, their sudo rules, and the root-owned `account-limits` and `list-sessions` tools under `/opt/telegram-ai/tools/`. The helpers, sudo rules, limits, firewall and the optional per-tenant disk quota are installed by the opt-in installer in the [core repository](https://github.com/maleon17/telegram-ai-core/tree/main/isolation) (`isolation/install_isolation.sh`, see its README); a normal `setup.sh` installation does not enable isolation by itself. If provisioning fails, the selected chat cannot start a turn. Its `/workspace` is limited to its own `workspace/` and stored as a relative path.
+This mode requires the root-owned `tenant-provision ensure|status|lock|unlock`, `tenant-run`, `tenant-role list|grant|revoke`, `tenant-erase`, and `tenant-backup` helpers and the `account-limits` and `list-sessions` tools. The [core isolation installer](https://github.com/maleon17/telegram-ai-core/tree/main/isolation) supplies the helpers, sudo rules, limits, firewall, and per-tenant disk and resource quotas; the bridge's `setup.sh` does not enable isolation. Members run under restricted accounts; admins receive server-level sudo access. The default admin disk quota equals the member quota unless `ADMIN_DISK_QUOTA_KB` is configured in core. If provisioning fails, the selected chat cannot start a turn. Its `/workspace` is limited to its own `workspace/` and stored as a relative path.
 
 For isolated tenants, the bridge keeps persona and MCP configuration in its `tenant_control/` directory (override with `BRIDGE_TENANT_CONTROL_DIR`) and restores readable copies in the tenant exchange before each Claude launch. It passes those copies through `--append-system-prompt-file`, `--mcp-config`, and `--strict-mcp-config`. The `send-telegram-file` MCP script is loaded from `BRIDGE_ISOLATED_MCP_DIR` (default `/opt/telegram-ai/mcp`) when installed. `WAKEUP_SIGNAL_DIR` is not passed into isolated processes, so background commands cannot self-report through that legacy signal path yet.
 
@@ -120,6 +125,8 @@ When the Codex bridge and the isolated `delegate-to-codex` MCP script are instal
 The bridge can run owner-side MCP servers while an isolated tenant sees only a thin, root-owned `brokered_mcp_exchange_mcp.py` proxy. Install that script in `BRIDGE_ISOLATED_MCP_DIR`, then create bridge-owned, mode `0600` `mcp_servers.json` beside `bridge.py` (see `mcp_servers.example.json`). Entries are named servers with either `{"type":"stdio","command":"...","args":[],"env":{},"cwd":"..."}` or `{"type":"http","url":"http://127.0.0.1:PORT/mcp","headers":{}}`. Keep real commands, URLs, and secrets in this ignored file.
 
 Grant a tenant access with bridge-owned, mode `0600` `tenant_control/<tenant_id>/mcp_grants.json`, for example `{"servers":{"example-stdio":{"tools":["*"]},"example-http":{"tools":["query_document"]}}}`. The bridge adds a proxy only when the grant, server definition, and installed script all exist. Each call goes through `.exchange/queue/mcpcall-<uuid>.json` and `.exchange/result/`; the bridge binds identity to the tenant directory, filters tool listings, and enforces grants on calls. Requests are limited to 64 KB, results to 256 KB, four outstanding calls per tenant, and 110 seconds on the bridge (120 seconds in the proxy). Server environment variables and HTTP headers stay in the bridge process.
+
+For an admin's direct HTTP MCP grant, the bridge checks TCP reachability while building that process's MCP configuration and skips an unavailable endpoint for that start. The process log also emits one `turn-latency` line per turn with receive-to-write, first-event, and progress-card timings.
 
 ## Together with the rest of Telegram AI
 
@@ -193,7 +200,21 @@ Copy `claude-telegram-bridge.service.example` to `/etc/systemd/system/claude-tel
 <user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart claude-telegram-bridge.service
 ```
 
-Optional `bridge.env` keys: `TELEGRAM_API_URL` (local Bot API), `BRIDGE_WORKDIR` (default working folder, your home by default), `CODEX_TELEGRAM_BRIDGE_DIR` (if the Codex bridge is not found automatically).
+Optional `bridge.env` keys read by the bridge:
+
+| Key | Purpose |
+|---|---|
+| `BRIDGE_PEOPLE_FILE` | Shared people registry; default `/var/lib/telegram-people/people.json` |
+| `BRIDGE_ISOLATION` | Set to `on` after installing the core tenant helpers; code default is `off` |
+| `BRIDGE_ISOLATION_EXEMPT` | Comma-separated IDs exempt from isolation |
+| `BRIDGE_TENANT_PROVISION`, `BRIDGE_TENANT_RUN` | Override root helper paths, primarily for tests |
+| `BRIDGE_TENANT_CONTROL_DIR`, `BRIDGE_ISOLATED_MCP_DIR` | Bridge-owned tenant policy and installed tenant MCP script directories |
+| `BRIDGE_WORKDIR`, `BRIDGE_STATE_FILE` | Default workspace and persistent state path |
+| `TELEGRAM_API_URL`, `TELEGRAM_FILE_MAX_BYTES` | Bot API endpoint and outgoing file size limit |
+| `TELEGRAM_GET_FILE_TIMEOUT_S`, `TELEGRAM_SEND_TIMEOUT_S` | Bot API file download and send timeouts |
+| `TELEGRAM_BOT_API_UNIT`, `TELEGRAM_BOT_API_ENV_FILE` | Local Bot API service and its environment file for `/update` setup |
+| `JARVIS_CLAUDE_CONFIG_DIR` | ClaudeAsk worker login directory for `/login jarvis` |
+| `CODEX_TELEGRAM_BRIDGE_DIR` | Peer bridge directory when automatic discovery fails |
 
 Unattended install: every `setup.sh` question can be answered through the environment — `BOT_TOKEN`, `OWNER_ID`, `SERVICE_NAME`, `LOCAL_BOT_API_SETUP=y|n`, `INSTALL_VOICE=y|n`, `ASSUME_YES=1`.
 

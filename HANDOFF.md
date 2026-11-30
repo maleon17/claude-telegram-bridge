@@ -122,10 +122,12 @@ process, not independently runnable components.
 Claude can append an `ai-title` event with `/opt/telegram-ai/tools/session-title "<title>"`
 from its tenant workspace. The tool is shipped in `isolation/tools/session-title`;
 installing it under `/opt/telegram-ai/tools/` is a separate operator step. The
-bridge adds title guidance to every turn's system prompt and a reminder on the
-second and every tenth turn of a session. `/sessions` prefers a custom title,
-then the latest AI title. Each reply's token footer includes the session ID's
-first eight characters; titles are not fetched for the footer.
+bridge keeps title guidance stable in the process configuration and adds a
+reminder as a user-message block on turn 2 and every tenth turn, without
+changing the process prompt. `/sessions` prefers a custom title, then the
+latest AI title, then the first question; it may append the last question.
+Each reply's token footer includes the session ID's first eight characters;
+titles are not fetched for the footer.
 
 ## Self-modification and persona
 
@@ -139,12 +141,19 @@ Multi-tenancy: `people.py` reads the shared `people.json` registry (default
 `/var/lib/telegram-people/people.json`, overridable with `BRIDGE_PEOPLE_FILE`).
 It stores version 1 and records with `added`, `added_by`, `note`, `enabled`,
 and `rejected_until`. Missing registries import valid IDs from the existing
-`whitelist.txt` without changing it. The owner is always allowed. The owner
-manages people and Member/Admin roles with `/whitelist`; Admin requires a
-second confirmation and is resolved via `tenant-role`, not the registry.
-Unknown users notify the owner at most once per day; Reject silences them
-for 30 days. Removal locks the tenant, and optional data removal only queues
-an administrator request in `data_removal_requests/`.
+`whitelist.txt` without changing it. The owner is always allowed. Admin roles
+are resolved via `tenant-role`, not the registry.
+The owner-only `/whitelist` menu has List, Add, Rejected, and Close. Add accepts
+an ID or forwarded message, then Member or Admin; Admin takes another
+confirmation. Unknown users notify the owner at most once per day with Member,
+Admin, and Reject buttons; Reject blocks them for 30 days. Removal asks to keep
+or erase data, with another confirmation for erasure. It revokes access and
+then calls `tenant-provision lock`. Re-adding calls `tenant-provision unlock` and
+reuses a retained tenant. Erasure calls `tenant-erase` after a successful lock; that
+helper archives data before removing the Unix account, and the core backup
+job retains the archive for 30 days. Only failed erasures leave a retry record
+in `data_removal_requests/`.
+
 Every chat, including the owner, has an isolated
 `CLAUDE_CONFIG_DIR` under `accounts/<chat_id>/` and its own `/login` OAuth
 flow. Do not share `.credentials.json` with `~/.claude` by symlink or copy:
@@ -154,15 +163,23 @@ tenant is created so `/resume` continues to work after migration.
 Delegated turns use another isolated home and require `/login delegate`
 before their first use. The ordinary `/login` authenticates the chat home.
 
-Optional tenant isolation is gated by `BRIDGE_ISOLATION=on`. Every allowed
-private chat and its delegate process is isolated by default; use
+Optional tenant isolation is gated by `BRIDGE_ISOLATION=on` (the code defaults
+to `off`). When enabled, every allowed private chat, including the owner,
+and its delegate process is isolated; use
 `BRIDGE_ISOLATION_EXEMPT=<id,...>` for an emergency per-person exception.
+`ISOLATED_TENANTS` is read by the Codex bridge, not this one.
 To revert the allowlist, remove or move `people.json`, restore the intended
 IDs in `whitelist.txt`, then start the bridge so it imports them. Chats are
 provisioned through root-owned helpers and launched under tenant Unix uids;
 provisioning failure blocks the turn. The bridge calls tenant-side tools for
 session listings and account limits. This integration needs separately installed
-helpers and tools; the public installer does not yet provide isolation setup.
+helpers and tools; this bridge's `setup.sh` does not install them. The
+[core isolation installer](https://github.com/maleon17/telegram-ai-core/tree/main/isolation)
+provides `tenant-provision ensure|status|lock|unlock`, `tenant-run`,
+`tenant-role list|grant|revoke`, `tenant-erase`, and `tenant-backup`, plus the
+sudo rules and optional disk quotas. Member tenants have restricted accounts;
+admin tenants have server-level sudo access.
+
 An ordinary isolated tenant's delegate uses the main tenant uid and workspace,
 with `--product delegate` selecting `.claude-delegate` for its separate login,
 sessions, and limits. The owner's delegate retains a separate uid. The main
@@ -204,6 +221,10 @@ filters listed tools, and checks each call. Limits are 64 KB per request,
 bridge (120 seconds in the proxy). Owner-side env and headers never enter the
 tenant config.
 
+Direct HTTP MCP grants for admins are TCP-probed while assembling a process's
+MCP config. An unavailable endpoint is omitted for that start. The process
+log writes a `turn-latency` line once per turn.
+
 Every tenant's persona also carries a short workspace rule (`WORKSPACE_RULES`
 in `runtime.py`, appended once in the persona's language): work inside the
 tenant's own working folder rather than the home directory, and move the
@@ -213,6 +234,15 @@ tenant's own project files there when they are found lying in home.
 chat's Telegram command menu, and changes its persona. Bot-authored
 messages are translated through `strings.py`; customized personas stay isolated
 and are translated without being shared with other tenants.
+An unset chat language follows the owner's choice; a fresh install starts in
+English. The chat's own `/language` overrides that inherited choice.
+Incoming attachment batches use one download-status message with a completed
+count; the same message becomes the turn progress card. Blocked actions show
+the command or tool input in a code block with Allow once, Allow for session,
+and Deny buttons; `/approve`, `/approve session`, and `/deny` remain fallbacks.
+The login reminder loop uses `isolation/tools/login-expiry` to notify a person
+once per refresh expiry when less than 48 hours remain, and sends the owner a
+copy for another person's login. It also reports an expired login.
 
 ## Self-test: adversarial tester + userbot test channel
 
