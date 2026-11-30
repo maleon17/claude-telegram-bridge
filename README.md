@@ -137,6 +137,15 @@ The bridge is complete on its own. When other parts of [Telegram AI](https://git
 | **[Codex Telegram Bridge](https://github.com/maleon17/codex-telegram-bridge)** | Claude gets a `delegate_to_codex` tool: ask it to "check this with Codex", and it hands the task to Codex for the same Telegram user, waits for the answer and continues with it. That user needs an account on the Codex bot too. |
 | **[ClaudeAsk](https://github.com/maleon17/claude-ask)** / **[CodexAsk](https://github.com/maleon17/codex-ask)** | If you own a userbot instance, Claude in *your* chat can act in your Telegram account: send messages, read a chat's history, manage groups and triggers. Nobody gets another person's account. The userbot assistant can also hand tasks to this bridge and get the answer back. |
 
+For a relay running under a separate Unix user, set `BRIDGE_DELEGATE_DIR` to an
+absolute path shared with the bridge. The installer must create `queue/`,
+`result/`, and `final/` below it before the bridge starts. The relay writes
+`queue/<uuid>.json`; the bridge writes the acceptance to `result/<uuid>.json`
+and copies the completed answer to `final/<uuid>.json`. Use a shared group
+(`telegram-relay`), mode `2770` on the directories, and mode `0660` on files.
+The bridge does not create or change these directories. With the variable unset
+or empty, delegation continues to use the bridge's local directories.
+
 Changes in who owns which userbot are picked up on the next restart.
 
 ## Troubleshooting

@@ -62,6 +62,13 @@ format in telegram-ai-core's README). There is no import-level coupling.
 - **Userbot → bridge.** The relay's `delegate_to_bridge` tool lets the owner's
   own `.ask`/`.xask` hand a task to this bridge (same queue, same checks) and
   get its answer back. Triggers can never use it.
+  With `BRIDGE_DELEGATE_DIR` set to an absolute shared path, the relay places
+  `<uuid>.json` in its `queue/`; this bridge writes acceptance in `result/`
+  and copies the final answer from its private external result store to
+  `final/`. The installer owns these three directories: shared group
+  `telegram-relay`, directory mode `2770`, file mode `0660`. The bridge does not
+  create or chmod them. An unset or empty variable keeps the local queue and
+  result paths.
 
 Each bridge also ships `bridge_exec.py`, a thin file-channel for scripts on
 the host: it drops a request into a file that *that running bridge* polls and

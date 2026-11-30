@@ -18,11 +18,13 @@ import contextvars
 import json
 import os
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
 import time
 import traceback
+import uuid
 from collections import deque
 from datetime import datetime, timezone
 
@@ -133,6 +135,9 @@ def _start_isolated_watchers():
             threading.Thread(target=_isolated_delegate_watcher_loop, args=(tenant_id,), daemon=True).start()
 CROSS_DELEGATE_QUEUE_DIR = os.path.join(BRIDGE_DIR, "cross_delegate_queue")
 CROSS_DELEGATE_RESULT_DIR = os.path.join(BRIDGE_DIR, "cross_delegate_result")
+BRIDGE_DELEGATE_DIR = os.environ.get("BRIDGE_DELEGATE_DIR", "").strip()
+if BRIDGE_DELEGATE_DIR and not os.path.isabs(BRIDGE_DELEGATE_DIR):
+    raise ValueError("BRIDGE_DELEGATE_DIR must be an absolute path")
 
 
 def _write_file_send_result(request_id, ok, text):
@@ -534,13 +539,18 @@ def _external_request_watcher_loop(state):
 
 
 def _write_cross_delegate_result(request_id, ok, text, final=None):
-    os.makedirs(CROSS_DELEGATE_RESULT_DIR, mode=0o700, exist_ok=True)
-    result_path = os.path.join(CROSS_DELEGATE_RESULT_DIR, f"{request_id}.json")
+    result_dir = (os.path.join(BRIDGE_DELEGATE_DIR, "result") if BRIDGE_DELEGATE_DIR
+                  else CROSS_DELEGATE_RESULT_DIR)
+    if not BRIDGE_DELEGATE_DIR:
+        os.makedirs(result_dir, mode=0o700, exist_ok=True)
+    result_path = os.path.join(result_dir, f"{request_id}.json")
     fd, temporary = tempfile.mkstemp(
-        prefix=f".{request_id}.", suffix=".tmp", dir=CROSS_DELEGATE_RESULT_DIR,
+        prefix=f".{request_id}.", suffix=".tmp", dir=result_dir,
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if BRIDGE_DELEGATE_DIR:
+                os.fchmod(handle.fileno(), 0o660)
             result = {"done": True, "ok": bool(ok), "text": text}
             if final:
                 # Where the delegated turn's final answer will appear, so the
@@ -560,19 +570,115 @@ def _write_cross_delegate_result(request_id, ok, text, final=None):
         raise
 
 
+def _read_shared_delegate_request(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 256 * 1024:
+            raise ValueError("request is not a regular file of at most 256 KiB")
+        data = handle.read(256 * 1024 + 1)
+        if len(data) > 256 * 1024:
+            raise ValueError("request exceeds 256 KiB")
+        return json.loads(data)
+
+
+def _is_uuid_json_name(name):
+    if not name.endswith(".json"):
+        return False
+    stem = name[:-5]
+    try:
+        value = uuid.UUID(stem)
+    except ValueError:
+        return False
+    return stem in (value.hex, str(value))
+
+
+def _clean_shared_delegate_results(delegate_dir, now):
+    for part in ("result", "final"):
+        with os.scandir(os.path.join(delegate_dir, part)) as entries:
+            for entry in entries:
+                if not _is_uuid_json_name(entry.name):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_mtime < now - 3600:
+                        os.unlink(entry.path)
+                except FileNotFoundError:
+                    pass
+
+
+def _copy_shared_delegate_final(request_id, accepted_at, delegate_dir):
+    source = os.path.join(EXTERNAL_RESULT_DIR, f"{request_id}.json")
+    target = os.path.join(delegate_dir, "final", f"{request_id}.json")
+    deadline = time.monotonic() + 30 * 60
+    while time.monotonic() < deadline:
+        try:
+            with open(source, "rb") as handle:
+                data = handle.read()
+            payload = json.loads(data)
+            if isinstance(payload, dict) and isinstance(payload.get("ts"), (int, float)) \
+                    and payload["ts"] >= accepted_at:
+                fd, temporary = tempfile.mkstemp(prefix=f".{request_id}.", suffix=".tmp",
+                                                  dir=os.path.join(delegate_dir, "final"))
+                try:
+                    with os.fdopen(fd, "wb") as handle:
+                        os.fchmod(handle.fileno(), 0o660)
+                        handle.write(data)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(temporary, target)
+                except Exception:
+                    try:
+                        os.unlink(temporary)
+                    except FileNotFoundError:
+                        pass
+                    raise
+                os.unlink(source)
+                return
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"Could not copy cross-delegate final {request_id}: {exc}", flush=True)
+        time.sleep(1)
+
+
 def _cross_delegate_watcher_loop(state):
     """Accept per-user Codex-to-Claude requests from the dedicated queue."""
-    os.makedirs(CROSS_DELEGATE_QUEUE_DIR, mode=0o700, exist_ok=True)
-    os.makedirs(CROSS_DELEGATE_RESULT_DIR, mode=0o700, exist_ok=True)
+    if BRIDGE_DELEGATE_DIR:
+        queue_dir = os.path.join(BRIDGE_DELEGATE_DIR, "queue")
+        shared_dirs = (queue_dir, os.path.join(BRIDGE_DELEGATE_DIR, "result"),
+                       os.path.join(BRIDGE_DELEGATE_DIR, "final"))
+    else:
+        queue_dir = CROSS_DELEGATE_QUEUE_DIR
+        os.makedirs(CROSS_DELEGATE_QUEUE_DIR, mode=0o700, exist_ok=True)
+        os.makedirs(CROSS_DELEGATE_RESULT_DIR, mode=0o700, exist_ok=True)
+    next_missing_log = 0
+    next_cleanup = 0
     while True:
         time.sleep(0.5)
-        pattern = os.path.join(CROSS_DELEGATE_QUEUE_DIR, "*.json")
+        if BRIDGE_DELEGATE_DIR:
+            now = time.time()
+            if not all(os.path.isdir(path) for path in shared_dirs):
+                if now >= next_missing_log:
+                    print(f"Cross-delegate directory missing under {BRIDGE_DELEGATE_DIR}", flush=True)
+                    next_missing_log = now + 60
+                continue
+            if now >= next_cleanup:
+                try:
+                    _clean_shared_delegate_results(BRIDGE_DELEGATE_DIR, now)
+                except OSError as exc:
+                    print(f"Could not clean cross-delegate results: {exc}", flush=True)
+                next_cleanup = now + 60
+        pattern = os.path.join(queue_dir, "*.json")
         for request_path in sorted(glob.glob(pattern)):
             current_language.set(default_language(state))
             request_id = os.path.splitext(os.path.basename(request_path))[0]
             try:
-                with open(request_path, encoding="utf-8") as handle:
-                    request = json.load(handle)
+                if BRIDGE_DELEGATE_DIR:
+                    request = _read_shared_delegate_request(request_path)
+                else:
+                    with open(request_path, encoding="utf-8") as handle:
+                        request = json.load(handle)
             except FileNotFoundError:
                 continue
             except Exception as exc:
@@ -620,8 +726,10 @@ def _cross_delegate_watcher_loop(state):
                             t('bridge_cross_delegate_watcher_loop_6')
                         )
             final_path = os.path.join(EXTERNAL_RESULT_DIR, f"{request_id}.json")
+            shared_final_path = (os.path.join(BRIDGE_DELEGATE_DIR, "final", f"{request_id}.json")
+                                 if BRIDGE_DELEGATE_DIR else final_path)
             final = (
-                {"path": final_path, "after_ts": accepted_at, "consume": True} if ok else None
+                {"path": shared_final_path, "after_ts": accepted_at, "consume": True} if ok else None
             )
             if not ok:
                 # A refusal is reported in the acceptance result itself; do not
@@ -632,6 +740,10 @@ def _cross_delegate_watcher_loop(state):
                     pass
             try:
                 _write_cross_delegate_result(request_id, ok, result_text, final)
+                if ok and BRIDGE_DELEGATE_DIR:
+                    threading.Thread(target=_copy_shared_delegate_final,
+                                     args=(request_id, accepted_at, BRIDGE_DELEGATE_DIR),
+                                     daemon=True).start()
             except Exception as exc:
                 print(
                     f"Could not write cross-delegate result {request_id}: {exc}",
