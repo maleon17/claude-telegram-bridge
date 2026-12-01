@@ -71,7 +71,7 @@ def main():
         environment, output = run_setup(home, isolation="y")
         assert "BRIDGE_ISOLATION=" not in environment
         assert "BRIDGE_DELEGATE_DIR=" not in environment
-        assert "Включить изоляцию" not in output
+        assert "Enable tenant isolation" not in output
 
         environment, output = run_setup(home, helpers=True, isolation="y", role=False)
         assert "BRIDGE_ISOLATION=on\n" in environment
