@@ -23,7 +23,8 @@
 #
 # Every question can be answered through the environment instead (BOT_TOKEN,
 # OWNER_ID, SERVICE_NAME, LOCAL_BOT_API_SETUP=y|n, INSTALL_VOICE=y|n,
-# ASSUME_YES=1), which makes an unattended install possible.
+# ENABLE_ISOLATION=y|n, TENANT_HELPER_DIR, RELAY_BRIDGE_DIR, ASSUME_YES=1),
+# which makes an unattended install possible.
 
 set -euo pipefail
 
@@ -154,6 +155,58 @@ TELEGRAM_BOT_API_UNIT="${TELEGRAM_BOT_API_UNIT:-telegram-bot-api}"
 PREV_LOCAL_UNIT="$(env_file_get "$ENV_FILE" TELEGRAM_BOT_API_UNIT)"
 ask LOCAL_BOT_API_SETUP "Allow /update to configure the optional local Bot API server (files up to 2 GB)? [y/N] " "${PREV_LOCAL_UNIT:+y}"
 
+# --- optional: installed tenant isolation and shared relay delegation -------
+TENANT_HELPER_DIR="${TENANT_HELPER_DIR:-/usr/local/sbin}"
+RELAY_BRIDGE_DIR="${RELAY_BRIDGE_DIR:-/var/lib/telegram-ai/relay/_bridge/claude}"
+ISOLATION_SELECTED=n
+if [[ -x "$TENANT_HELPER_DIR/tenant-provision" && -x "$TENANT_HELPER_DIR/tenant-run" && -x "$TENANT_HELPER_DIR/tenant-role" ]]; then
+    ask ENABLE_ISOLATION "Enable tenant isolation (BRIDGE_ISOLATION=on)? [y/N] " n
+    if [[ "$ENABLE_ISOLATION" =~ ^[Yy]$ ]]; then
+        ISOLATION_SELECTED=y
+        echo "Warning: isolation runs every allowed person, including the owner, under their own Unix user."
+        echo "The owner must have an administrator tenant role."
+        if [[ $EUID -eq 0 ]]; then
+            ROLE_LIST="$("$TENANT_HELPER_DIR/tenant-role" list 2>/dev/null || true)"
+        else
+            ROLE_LIST="$(sudo -n "$TENANT_HELPER_DIR/tenant-role" list 2>/dev/null || true)"
+        fi
+        if ! ROLE_LIST="$ROLE_LIST" python3 - "$OWNER_ID" <<'PY'
+import json, os, sys
+try:
+    roles = json.loads(os.environ["ROLE_LIST"])
+    admins = roles["static"] + roles["dynamic"]
+    raise SystemExit(0 if sys.argv[1] in map(str, admins) else 1)
+except (ValueError, KeyError, TypeError):
+    raise SystemExit(1)
+PY
+        then
+            echo "Warning: owner ID $OWNER_ID was not found in tenant-role list (or the list could not be read)."
+            echo "Grant the administrator role before using isolation: sudo $TENANT_HELPER_DIR/tenant-role grant $OWNER_ID"
+        fi
+        if [[ -d /var/lib/telegram-ai && "$(stat -c %a /var/lib/telegram-ai)" != 711 ]]; then
+            echo "Warning: relay parent needs mode 0711: chmod 0711 /var/lib/telegram-ai"
+        fi
+    fi
+fi
+
+DELEGATE_SELECTED=n
+if [[ -d "$RELAY_BRIDGE_DIR" ]]; then
+    BRIDGE_GROUPS="$(id -nG "$INSTALL_USER" 2>/dev/null || true)"
+    if [[ " $BRIDGE_GROUPS " == *" telegram-relay "* ]]; then
+        DELEGATE_SELECTED=y
+    else
+        echo "Warning: bridge service user '$INSTALL_USER' cannot use $RELAY_BRIDGE_DIR without the telegram-relay group."
+        echo "Add it with: usermod -aG telegram-relay $INSTALL_USER"
+    fi
+fi
+
+PEOPLE_FILE="${BRIDGE_PEOPLE_FILE:-$(env_file_get "$ENV_FILE" BRIDGE_PEOPLE_FILE)}"
+PEOPLE_FILE="${PEOPLE_FILE:-/var/lib/telegram-people/people.json}"
+PEOPLE_DIR="$(dirname "$PEOPLE_FILE")"
+if [[ -d "$PEOPLE_DIR" && ! -w "$PEOPLE_DIR" ]]; then
+    echo "Warning: bridge service user '$INSTALL_USER' cannot write the people registry directory $PEOPLE_DIR (BRIDGE_PEOPLE_FILE)."
+fi
+
 # --- optional: local voice transcription ---------------------------------
 # faster-whisper goes into a private virtualenv: `pip install --user` is
 # refused outright on PEP 668 distributions (Debian 12+, Ubuntu 23.04+).
@@ -193,6 +246,12 @@ env_file_set "$ENV_FILE" SERVICE_NAME "$SERVICE_NAME.service"
 env_file_set "$ENV_FILE" CLAUDE_BIN "$CLAUDE_BIN"
 if [[ "$LOCAL_BOT_API_SETUP" =~ ^[Yy]$ ]]; then
     env_file_set "$ENV_FILE" TELEGRAM_BOT_API_UNIT "$TELEGRAM_BOT_API_UNIT"
+fi
+if [[ "$ISOLATION_SELECTED" == y ]]; then
+    env_file_set "$ENV_FILE" BRIDGE_ISOLATION on
+fi
+if [[ "$DELEGATE_SELECTED" == y ]]; then
+    env_file_set "$ENV_FILE" BRIDGE_DELEGATE_DIR "$RELAY_BRIDGE_DIR"
 fi
 chmod 600 "$ENV_FILE"
 

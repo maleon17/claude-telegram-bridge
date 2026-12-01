@@ -113,7 +113,7 @@ Set `BRIDGE_ISOLATION=on` to run every allowed private chat under its tenant Uni
 
 For an ordinary isolated tenant, `/login delegate` and delegated turns use the **same Unix uid** as the main chat, with a separate `.claude-delegate` config and a shared workspace. The delegate's persona and MCP copies in `.exchange` are `persona.delegate.md` and `mcp.delegate.json`; the main chat uses `persona.md` and `mcp.json`.
 
-This mode requires the root-owned `tenant-provision ensure|status|lock|unlock`, `tenant-run`, `tenant-role list|grant|revoke`, `tenant-erase`, and `tenant-backup` helpers and the `account-limits` and `list-sessions` tools. The [core isolation installer](https://github.com/maleon17/telegram-ai-core/tree/main/isolation) supplies the helpers, sudo rules, limits, firewall, and per-tenant disk and resource quotas; the bridge's `setup.sh` does not enable isolation. Members run under restricted accounts; admins receive server-level sudo access. The default admin disk quota equals the member quota unless `ADMIN_DISK_QUOTA_KB` is configured in core. If provisioning fails, the selected chat cannot start a turn. Its `/workspace` is limited to its own `workspace/` and stored as a relative path.
+This mode requires the root-owned `tenant-provision ensure|status|lock|unlock`, `tenant-run`, `tenant-role list|grant|revoke`, `tenant-erase`, and `tenant-backup` helpers and the `account-limits` and `list-sessions` tools. The [core isolation installer](https://github.com/maleon17/telegram-ai-core/tree/main/isolation) supplies the helpers, sudo rules, limits, firewall, and per-tenant disk and resource quotas. When `setup.sh` finds the required helpers, it offers to enable isolation; the default is off. Before enabling it, confirm that the owner ID appears in `tenant-role list` as an administrator. If `/var/lib/telegram-ai` exists, its mode must be `0711` so tenants and the relay can traverse it (`chmod 0711 /var/lib/telegram-ai`). Members run under restricted accounts; admins receive server-level sudo access. The default admin disk quota equals the member quota unless `ADMIN_DISK_QUOTA_KB` is configured in core. If provisioning fails, the selected chat cannot start a turn. Its `/workspace` is limited to its own `workspace/` and stored as a relative path.
 
 For isolated tenants, the bridge keeps persona and MCP configuration in its `tenant_control/` directory (override with `BRIDGE_TENANT_CONTROL_DIR`) and restores readable copies in the tenant exchange before each Claude launch. It passes those copies through `--append-system-prompt-file`, `--mcp-config`, and `--strict-mcp-config`. The `send-telegram-file` MCP script is loaded from `BRIDGE_ISOLATED_MCP_DIR` (default `/opt/telegram-ai/mcp`) when installed. `WAKEUP_SIGNAL_DIR` is not passed into isolated processes, so background commands cannot self-report through that legacy signal path yet.
 
@@ -216,6 +216,7 @@ Optional `bridge.env` keys read by the bridge:
 |---|---|
 | `BRIDGE_PEOPLE_FILE` | Shared people registry; default `/var/lib/telegram-people/people.json` |
 | `BRIDGE_ISOLATION` | Set to `on` after installing the core tenant helpers; code default is `off` |
+| `BRIDGE_DELEGATE_DIR` | Shared relay delegation directory; `setup.sh` sets it when the directory exists and the service user belongs to `telegram-relay` |
 | `BRIDGE_ISOLATION_EXEMPT` | Comma-separated IDs exempt from isolation |
 | `BRIDGE_TENANT_PROVISION`, `BRIDGE_TENANT_RUN` | Override root helper paths, primarily for tests |
 | `BRIDGE_TENANT_CONTROL_DIR`, `BRIDGE_ISOLATED_MCP_DIR` | Bridge-owned tenant policy and installed tenant MCP script directories |
@@ -226,7 +227,7 @@ Optional `bridge.env` keys read by the bridge:
 | `JARVIS_CLAUDE_CONFIG_DIR` | ClaudeAsk worker login directory for `/login jarvis` |
 | `CODEX_TELEGRAM_BRIDGE_DIR` | Peer bridge directory when automatic discovery fails |
 
-Unattended install: every `setup.sh` question can be answered through the environment — `BOT_TOKEN`, `OWNER_ID`, `SERVICE_NAME`, `LOCAL_BOT_API_SETUP=y|n`, `INSTALL_VOICE=y|n`, `ASSUME_YES=1`.
+Unattended install: every `setup.sh` question can be answered through the environment — `BOT_TOKEN`, `OWNER_ID`, `SERVICE_NAME`, `LOCAL_BOT_API_SETUP=y|n`, `INSTALL_VOICE=y|n`, `ENABLE_ISOLATION=y|n`, `ASSUME_YES=1`. `TENANT_HELPER_DIR` overrides the installer's helper detection directory (default `/usr/local/sbin`); `RELAY_BRIDGE_DIR` overrides the shared Claude relay directory (default `/var/lib/telegram-ai/relay/_bridge/claude`). With no terminal, isolation stays off unless `ENABLE_ISOLATION=y` is set.
 
 The test suite runs extra cross-project checks when `~/.telegram-ai-core`, `~/.claude-ask` and `~/.codex-ask` exist (the same names without the leading dot also work) (override with `TELEGRAM_AI_CORE_DIR`, `CLAUDE_JARVIS_DIR`, `CODEX_JARVIS_DIR`) and skips them otherwise.
 
