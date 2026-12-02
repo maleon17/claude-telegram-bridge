@@ -277,6 +277,7 @@ def test_orphaned_batches():
         bridge._intake_worker(chat_id, state)
 
     with ExitStack() as stack:
+        stack.enter_context(Replace(bridge.speech, transcribe_audio=lambda *_a, **_kw: ''))
         stack.enter_context(Replace(bridge, tg_call=fake_tg_call,
             download_telegram_file=lambda _chat, file_id, **_kw: '/tmp/' + file_id,
             transcribe_voice=lambda *_a, **_kw: '',

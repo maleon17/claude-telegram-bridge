@@ -40,7 +40,7 @@ STRINGS: dict[str, dict[str, str]] = {
         'bridge_process_message_6': 'Разрешаю один раз. Повторяю...',
         'bridge_process_message_7': 'Отклонено.',
         'bridge_process_message_8': 'Нечего отклонять.',
-        'bridge_process_message_9': 'Голосовые сообщения не распознаются: на этой установке нет faster-whisper (см. setup.sh). Напиши текстом.',
+        'bridge_process_message_9': 'Голосовые сообщения не распознаются: не задан GEMINI_API_KEY и нет faster-whisper (см. setup.sh). Напиши текстом.',
         'attachment_loading': '📥 Загружаю вложение…',
         'attachment_loading_progress': '📥 Загружаю вложение ({done}/{total})…',
         'chat_process_attachment_merged': '✅ Вложение получено — добавлено к текущему ходу.',
@@ -516,7 +516,7 @@ _COMMAND_OUTPUTS = {
     "bridge_cross_delegate_watcher_loop_4": ("Rejected: the Claude account for this Telegram ID is not ready. Complete /login in the Claude bridge first.", "Відхилено: акаунт Claude для цього Telegram ID не готовий. Спочатку заверши /login у Claude bridge.", "Қабылданбады: бұл Telegram ID үшін Claude аккаунты дайын емес. Алдымен Claude көпірінде /login аяқта.", "Abgelehnt: Das Claude-Konto für diese Telegram-ID ist nicht bereit. Schließe zuerst /login in der Claude-Bridge ab."),
     "bridge_cross_delegate_watcher_loop_5": ("Accepted: Claude bridge started the task. The result will arrive in this Telegram chat from Claude bridge.", "Прийнято: Claude bridge запустив завдання. Результат надійде в цей Telegram-чат від Claude bridge.", "Қабылданды: Claude көпірі тапсырманы бастады. Нәтиже осы Telegram чатына келеді.", "Angenommen: Die Claude-Bridge hat die Aufgabe gestartet. Das Ergebnis kommt in diesen Telegram-Chat."),
     "bridge_cross_delegate_watcher_loop_6": ("Rejected: a previous delegated task is still running.", "Відхилено: попереднє делеговане завдання ще виконується.", "Қабылданбады: алдыңғы делегирленген тапсырма әлі орындалуда.", "Abgelehnt: Eine vorherige delegierte Aufgabe läuft noch."),
-    "bridge_process_message_9": ("Voice messages cannot be transcribed: faster-whisper is not installed here (see setup.sh). Send text instead.", "Голосові повідомлення не розпізнаються: тут не встановлено faster-whisper (див. setup.sh). Напиши текстом.", "Дауыс хабарламалары танылмайды: мұнда faster-whisper орнатылмаған (setup.sh қара). Мәтінмен жібер.", "Sprachnachrichten können nicht transkribiert werden: faster-whisper ist hier nicht installiert (siehe setup.sh). Bitte als Text senden."),
+    "bridge_process_message_9": ("Voice messages cannot be transcribed: GEMINI_API_KEY is unset and faster-whisper is not installed (see setup.sh). Send text instead.", "Голосові повідомлення не розпізнаються: GEMINI_API_KEY не задано і faster-whisper не встановлено (див. setup.sh). Напиши текстом.", "Дауыс хабарламалары танылмайды: GEMINI_API_KEY орнатылмаған және faster-whisper жоқ (setup.sh қара). Мәтінмен жібер.", "Sprachnachrichten können nicht transkribiert werden: GEMINI_API_KEY ist nicht gesetzt und faster-whisper ist nicht installiert (siehe setup.sh). Bitte als Text senden."),
     "attachment_loading": ("📥 Loading attachment…", "📥 Завантажую вкладення…", "📥 Тіркемені жүктеп жатырмын…", "📥 Lade Anhang…"),
     "attachment_loading_progress": ("📥 Loading attachment ({done}/{total})…", "📥 Завантажую вкладення ({done}/{total})…", "📥 Тіркемені жүктеп жатырмын ({done}/{total})…", "📥 Lade Anhang ({done}/{total})…"),
     "chat_process_attachment_merged": (
@@ -784,6 +784,77 @@ for _language in COMMAND_DESCRIPTIONS:
         "uk": "Керувати доступом (власник)", "kk": "Қолжетімділікті басқару (иесі)",
         "de": "Zugriff verwalten (Inhaber)",
     }[_language]
+
+
+_SPEECH_STRINGS = {
+    "ru": {
+        "attachment_transcribing": "🎙 Расшифровываю звук…",
+        "video_audio_transcript": "Расшифровка звука видео: {text}",
+        "video_frames_hint": "Кадры можно снять командой ffmpeg -i {path} -vf fps=1/5 ... и прочитать как картинки.",
+        "video_transcription_unavailable": "Распознавание речи недоступно.",
+        "video_no_audio": "В видео нет звуковой дорожки.",
+        "video_extract_failed": "Не удалось извлечь звук видео.",
+        "video_no_ffmpeg": "ffmpeg недоступен.",
+        "video_chunk_failed": "Не удалось расшифровать фрагмент {number}.",
+        "video_whisper_limit": "Локальное распознавание ограничено первыми 20 минутами.",
+        "video_duration_limit": "Расшифрованы только первые 2 часа.",
+        "video_text_truncated": "… [расшифровка обрезана]",
+    },
+    "en": {
+        "attachment_transcribing": "🎙 Transcribing audio…",
+        "video_audio_transcript": "Video audio transcript: {text}",
+        "video_frames_hint": "Extract frames with ffmpeg -i {path} -vf fps=1/5 ... and read them as images.",
+        "video_transcription_unavailable": "Speech transcription is unavailable.",
+        "video_no_audio": "The video has no audio track.",
+        "video_extract_failed": "Could not extract video audio.",
+        "video_no_ffmpeg": "ffmpeg is unavailable.",
+        "video_chunk_failed": "Could not transcribe segment {number}.",
+        "video_whisper_limit": "Local transcription is limited to the first 20 minutes.",
+        "video_duration_limit": "Only the first 2 hours were transcribed.",
+        "video_text_truncated": "… [transcript truncated]",
+    },
+    "uk": {
+        "attachment_transcribing": "🎙 Розшифровую звук…",
+        "video_audio_transcript": "Розшифрування звуку відео: {text}",
+        "video_frames_hint": "Кадри можна витягти командою ffmpeg -i {path} -vf fps=1/5 ... і прочитати як зображення.",
+        "video_transcription_unavailable": "Розпізнавання мовлення недоступне.",
+        "video_no_audio": "У відео немає звукової доріжки.",
+        "video_extract_failed": "Не вдалося витягти звук відео.",
+        "video_no_ffmpeg": "ffmpeg недоступний.",
+        "video_chunk_failed": "Не вдалося розшифрувати фрагмент {number}.",
+        "video_whisper_limit": "Локальне розпізнавання обмежено першими 20 хвилинами.",
+        "video_duration_limit": "Розшифровано лише перші 2 години.",
+        "video_text_truncated": "… [розшифрування обрізано]",
+    },
+    "kk": {
+        "attachment_transcribing": "🎙 Дыбысты мәтінге айналдырып жатырмын…",
+        "video_audio_transcript": "Видео дыбысының мәтіні: {text}",
+        "video_frames_hint": "Кадрларды ffmpeg -i {path} -vf fps=1/5 ... пәрменімен шығарып, сурет ретінде оқуға болады.",
+        "video_transcription_unavailable": "Сөйлеуді тану қолжетімсіз.",
+        "video_no_audio": "Видеода дыбыс жолы жоқ.",
+        "video_extract_failed": "Видео дыбысын шығару мүмкін болмады.",
+        "video_no_ffmpeg": "ffmpeg қолжетімсіз.",
+        "video_chunk_failed": "{number}-бөлікті мәтінге айналдыру мүмкін болмады.",
+        "video_whisper_limit": "Жергілікті тану алғашқы 20 минутпен шектеледі.",
+        "video_duration_limit": "Тек алғашқы 2 сағат өңделді.",
+        "video_text_truncated": "… [мәтін қысқартылды]",
+    },
+    "de": {
+        "attachment_transcribing": "🎙 Transkribiere Audio…",
+        "video_audio_transcript": "Transkript des Videotons: {text}",
+        "video_frames_hint": "Bilder mit ffmpeg -i {path} -vf fps=1/5 ... extrahieren und als Bilder lesen.",
+        "video_transcription_unavailable": "Spracherkennung ist nicht verfügbar.",
+        "video_no_audio": "Das Video enthält keine Tonspur.",
+        "video_extract_failed": "Der Videoton konnte nicht extrahiert werden.",
+        "video_no_ffmpeg": "ffmpeg ist nicht verfügbar.",
+        "video_chunk_failed": "Segment {number} konnte nicht transkribiert werden.",
+        "video_whisper_limit": "Die lokale Transkription ist auf die ersten 20 Minuten begrenzt.",
+        "video_duration_limit": "Nur die ersten 2 Stunden wurden transkribiert.",
+        "video_text_truncated": "… [Transkript gekürzt]",
+    },
+}
+for _language, _texts in _SPEECH_STRINGS.items():
+    STRINGS[_language].update(_texts)
 
 
 def t(key, lang=None, **kwargs) -> str:

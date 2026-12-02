@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 
 from strings import current_language, t
 import people
+import speech
 
 from runtime import (
     EXTERNAL_RESULT_DIR,
@@ -354,6 +355,8 @@ def _message_kind_note(msg):
 
 def _unsupported_message_note(msg):
     supported = {"photo", "document", "voice", "rich_message"}
+    if msg.get("video") and tenant_isolated(msg["chat"]["id"]):
+        supported.add("video")
     kinds = [
         label for key, label in _MESSAGE_KIND_LABELS
         if key not in supported and msg.get(key)
@@ -877,6 +880,21 @@ def _update_download_status(chat_id, force=False):
             batch['last_edit'] = now
 
 
+def _update_audio_status(chat_id):
+    """Keep the attachment bubble accurate while speech is being transcribed."""
+    with pending_progress_lock:
+        batch = attachment_statuses.get(chat_id)
+        if batch and batch['status_msg_id'] is not None:
+            try:
+                tg_call('editMessageText', {
+                    'chat_id': chat_id, 'message_id': batch['status_msg_id'],
+                    'text': t('attachment_transcribing'),
+                })
+                batch['last_edit'] = time.monotonic()
+            except Exception:
+                pass
+
+
 def _complete_download_status(chat_id, state):
     with pending_progress_lock:
         batch = attachment_statuses.get(chat_id)
@@ -1057,6 +1075,13 @@ def _process_message_body(msg, state, finish_status):
                     file_size=video.get("file_size"),
                 )
                 attachment_note += f"\n\n[Прикреплено видео: {local_path}]"
+                _update_audio_status(chat_id)
+                transcript = speech.transcribe_video_audio(
+                    local_path, language=get_voice_language(state, chat_id),
+                    duration=video.get("duration"),
+                )
+                attachment_note += f"\n\n[{t('video_audio_transcript', text=transcript)}]"
+                attachment_note += f"\n\n[{t('video_frames_hint', path=local_path)}]"
             except AttachmentDownloadError as exc:
                 send_message(chat_id, str(exc))
                 detail = str(exc).removeprefix("Файл не скачан: ")
@@ -1066,12 +1091,10 @@ def _process_message_body(msg, state, finish_status):
                 local_path = download_telegram_file(
                     chat_id, voice["file_id"], file_size=voice.get("file_size"),
                 )
-                try:
-                    voice_text = transcribe_voice(
-                        local_path, language=get_voice_language(state, chat_id),
-                    )
-                except Exception:
-                    print(traceback.format_exc()[-1500:], flush=True)
+                _update_audio_status(chat_id)
+                voice_text = speech.transcribe_audio(
+                    local_path, language=get_voice_language(state, chat_id),
+                )
                 if not voice_text:
                     send_message(chat_id, t('bridge_process_message_11'))
             except AttachmentDownloadError as exc:

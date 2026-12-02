@@ -36,7 +36,7 @@ characters of the session ID.
 - **Control from the phone** — model, effort, working folder and how much Claude may do without asking.
 - **Approve or deny** — in the stricter modes a risky action waits for your decision: the bot shows the blocked command and three buttons (allow once, allow for the session, deny).
 - **Files both ways** — photos and documents go in; results come back as attachments.
-- **Voice messages** — transcribed locally with `faster-whisper` (optional).
+- **Voice messages** — transcribed with Gemini or local `faster-whisper` (optional).
 - **Several users, separate Claude homes** — each with their own Claude login, sessions and usage.
 - **Safe operations** — `/update` tests a new version before switching to it; restarts wait for running answers.
 
@@ -117,7 +117,9 @@ This mode requires the root-owned `tenant-provision ensure|status|lock|unlock`, 
 
 For isolated tenants, the bridge keeps persona and MCP configuration in its `tenant_control/` directory (override with `BRIDGE_TENANT_CONTROL_DIR`) and restores readable copies in the tenant exchange before each Claude launch. It passes those copies through `--append-system-prompt-file`, `--mcp-config`, and `--strict-mcp-config`. The `send-telegram-file` MCP script is loaded from `BRIDGE_ISOLATED_MCP_DIR` (default `/opt/telegram-ai/mcp`) when installed. `WAKEUP_SIGNAL_DIR` is not passed into isolated processes, so background commands cannot self-report through that legacy signal path yet.
 
-Incoming attachments go to `.exchange/inbox/`; agents place outgoing files in `.exchange/outbox/` and submit them through the MCP tool's `.exchange/queue/`, with replies in `.exchange/result/`. Requests are limited to 64 KB, captions to 1024 characters, and outgoing files to `TELEGRAM_FILE_MAX_BYTES`. Inbox files are kept for up to 7 days and within a 500 MB total.
+Incoming attachments go to `.exchange/inbox/`; agents place outgoing files in `.exchange/outbox/` and submit them through the MCP tool's `.exchange/queue/`, with replies in `.exchange/result/`. Requests are limited to 64 KB, captions to 1024 characters, and outgoing files to `TELEGRAM_FILE_MAX_BYTES`. Inbox files are kept for up to 24 hours and within a 500 MB total.
+
+Voice messages and the audio tracks of isolated tenants' videos are transcribed with Gemini when `GEMINI_API_KEY` is set, then with local `faster-whisper` if available. Video transcription requires `ffmpeg`; without a Gemini key, it covers at most the first 20 minutes.
 When the Codex bridge and the isolated `delegate-to-codex` MCP script are installed, Claude writes delegation requests through `.exchange/queue/` and receives replies in `.exchange/result/`. The bridge forwards only the `text` field to the Codex bridge for the tenant identified by the exchange directory. Delegation text is limited to 32,000 characters, with one outstanding request per tenant and a bounded global worker pool. If the peer bridge or script is absent, the tool is omitted.
 
 ### Brokered MCP for isolated tenants
@@ -214,6 +216,8 @@ Optional `bridge.env` keys read by the bridge:
 
 | Key | Purpose |
 |---|---|
+| `GEMINI_API_KEY` | Optional Gemini API key for speech transcription |
+| `GEMINI_MODEL` | Speech transcription model; default `gemini-3.5-flash-lite` |
 | `BRIDGE_PEOPLE_FILE` | Shared people registry; default `/var/lib/telegram-people/people.json` |
 | `BRIDGE_ISOLATION` | Set to `on` after installing the core tenant helpers; code default is `off` |
 | `BRIDGE_DELEGATE_DIR` | Shared relay delegation directory; `setup.sh` sets it when the directory exists and the service user belongs to `telegram-relay` |

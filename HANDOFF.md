@@ -204,8 +204,12 @@ Isolated file exchange uses `.exchange/inbox/` for incoming attachments,
 `.exchange/result/` for MCP requests and replies. The `send-telegram-file`
 script is loaded from `BRIDGE_ISOLATED_MCP_DIR` (default `/opt/telegram-ai/mcp`)
 when installed. Requests are capped at 64 KB, captions at 1024 characters,
-and outgoing files at `TELEGRAM_FILE_MAX_BYTES`; inbox retention is 7 days
+and outgoing files at `TELEGRAM_FILE_MAX_BYTES`; inbox retention is 24 hours
 and 500 MB.
+Voice messages and isolated tenant video audio use Gemini when
+`GEMINI_API_KEY` is configured, with local `faster-whisper` as a fallback.
+`GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Video audio extraction
+requires `ffmpeg`; local-only video transcription covers the first 20 minutes.
 When both the Codex bridge and isolated delegation MCP script are present,
 `delegate-to-codex` submits only `text` through `.exchange/queue/`. The bridge
 binds the request to the tenant directory, forwards it through the existing

@@ -25,7 +25,7 @@ from telegram_format import format_message, strip_mdv2
 # Raw characters per plain edit: leaves room for MarkdownV2 escaping to grow
 # the text without hitting MAX_MSG_LEN.
 PLAIN_EDIT_CHUNK = 3000
-INBOX_MAX_AGE_S = 7 * 24 * 60 * 60
+INBOX_MAX_AGE_S = 24 * 60 * 60
 INBOX_MAX_BYTES = 500 * 1024 * 1024
 
 
@@ -414,11 +414,16 @@ _whisper_model = None
 _whisper_lock = threading.Lock()
 
 
-def voice_transcription_available():
-    """faster-whisper is an optional dependency (see setup.sh)."""
+def local_voice_transcription_available():
+    """Whether the optional faster-whisper dependency is installed."""
     import importlib.util
 
     return importlib.util.find_spec("faster_whisper") is not None
+
+
+def voice_transcription_available():
+    """Whether either configured transcription engine can be used."""
+    return bool(os.environ.get("GEMINI_API_KEY", "").strip()) or local_voice_transcription_available()
 
 
 def transcribe_voice(path, language="uk"):
