@@ -72,6 +72,10 @@ def call(server='fake', method='tools/call', tool='allowed', arguments=None, ext
     name, path = put(body)
     broker.process_tenant_mcp_queue(TENANT, str(EXCHANGE))
     result = answer(name)
+    # The broker writes the result first and removes the request right after.
+    until = time.monotonic() + 3
+    while path.exists() and time.monotonic() < until:
+        time.sleep(.01)
     assert not path.exists()
     return result
 
