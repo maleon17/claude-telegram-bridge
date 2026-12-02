@@ -38,25 +38,21 @@ def _install_fake_herokutl():
     def _make_stub(name):
         return type(name, (), {"__init__": _kwargs_init})
 
-    channels = types.ModuleType("herokutl.tl.functions.channels")
-    for name in ("ToggleForumRequest", "InviteToChannelRequest", "GetParticipantRequest"):
-        setattr(channels, name, _make_stub(name))
+    class _StubModule(types.ModuleType):
+        """Any capitalised name the real module imports becomes a dummy TL class,
+        so a new import in the shipped module does not break these tests."""
 
-    messages = types.ModuleType("herokutl.tl.functions.messages")
-    for name in ("ExportChatInviteRequest", "EditForumTopicRequest"):
-        setattr(messages, name, _make_stub(name))
+        def __getattr__(self, name):
+            if name[:1].isupper():
+                stub = _make_stub(name)
+                setattr(self, name, stub)
+                return stub
+            raise AttributeError(name)
 
-    contacts = types.ModuleType("herokutl.tl.functions.contacts")
-    for name in ("AddContactRequest", "DeleteContactsRequest", "BlockRequest", "UnblockRequest"):
-        setattr(contacts, name, _make_stub(name))
-
-    types_mod = types.ModuleType("herokutl.tl.types")
-    for name in (
-        "MessageEntityUrl", "MessageEntityTextUrl", "Channel",
-        "ChannelParticipantsAdmins", "Message", "UpdateEditMessage",
-        "UpdateEditChannelMessage",
-    ):
-        setattr(types_mod, name, _make_stub(name))
+    channels = _StubModule("herokutl.tl.functions.channels")
+    messages = _StubModule("herokutl.tl.functions.messages")
+    contacts = _StubModule("herokutl.tl.functions.contacts")
+    types_mod = _StubModule("herokutl.tl.types")
     custom_mod = types.ModuleType("herokutl.tl.custom")
     custom_mod.Message = _make_stub("Message")
     sys.modules["herokutl.tl.custom"] = custom_mod
