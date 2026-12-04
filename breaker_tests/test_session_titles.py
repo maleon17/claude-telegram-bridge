@@ -129,8 +129,9 @@ def test_turn_prompts():
             if number == 1:
                 state_store.set_session(state, chat, SID, adopt_new=True)
             # the reminder is a separate sentinel block on turns 2 and 10 only
-            assert (len(blocks) == 2) == (number in (2, 10)), (number, blocks)
-            if len(blocks) == 2:
+            assert (runtime.SESSION_TITLE_NOTE in [b["text"] for b in blocks]) == (number in (2, 10))
+            assert (runtime.MID_TURN_NOTE in [b["text"] for b in blocks]) == (number > 1)
+            if number in (2, 10):
                 assert blocks[1]["text"] == runtime.SESSION_TITLE_NOTE
         # a stable system prompt: one process start, never restarted for the reminder
         assert len(launches) == 1, len(launches)
@@ -141,10 +142,10 @@ def test_turn_prompts():
         state_store.set_session(state, chat, SID2)
         chat_process.send_turn_to_chat_process(chat, "Новая сессия, ход 1", state,
                                                 workspace=str(TMP), config_dir=str(TMP / "config"))
-        assert len(sent("Новая сессия, ход 1")) == 1
+        assert runtime.MID_TURN_NOTE in [b["text"] for b in sent("Новая сессия, ход 1")]
         chat_process.send_turn_to_chat_process(chat, "Новая сессия, ход 2", state,
                                                 workspace=str(TMP), config_dir=str(TMP / "config"))
-        assert len(sent("Новая сессия, ход 2")) == 2
+        assert runtime.SESSION_TITLE_NOTE in [b["text"] for b in sent("Новая сессия, ход 2")]
     chat_process.chat_procs.pop(chat, None)
     section = runtime.with_session_title_guidance("Custom persona")
     assert runtime.with_session_title_guidance(section).count(runtime.SESSION_TITLE_MARKER) == 1

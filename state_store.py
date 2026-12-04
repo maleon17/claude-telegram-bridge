@@ -388,6 +388,45 @@ def set_pending_delivery(state, chat_id, delivery):
         save_state(state)
 
 
+def enqueue_pending_delivery(state, chat_id, delivery):
+    """Persist a new final; return whether it became the active head."""
+    with state_lock:
+        entry = _chat_state(state, chat_id)
+        if isinstance(entry.get("pending_delivery"), dict):
+            entry.setdefault("pending_delivery_queue", []).append(delivery)
+            head = False
+        else:
+            entry["pending_delivery"] = delivery
+            head = True
+        save_state(state)
+        return head
+
+
+def advance_pending_delivery(state, chat_id):
+    """Acknowledge or discard the head and promote the next final, if any."""
+    with state_lock:
+        entry = _chat_state(state, chat_id)
+        queue = entry.get("pending_delivery_queue") or []
+        if queue:
+            next_delivery = queue.pop(0)
+            next_delivery["next_retry_at"] = 0
+            entry["pending_delivery"] = next_delivery
+            if not queue:
+                entry.pop("pending_delivery_queue", None)
+        else:
+            entry.pop("pending_delivery", None)
+            entry.pop("pending_delivery_queue", None)
+            next_delivery = None
+        save_state(state)
+        return next_delivery
+
+
+def pending_delivery_head(state, chat_id):
+    with state_lock:
+        delivery = (state.get(str(chat_id)) or {}).get("pending_delivery")
+        return dict(delivery) if isinstance(delivery, dict) else None
+
+
 def pending_deliveries(state):
     """Snapshot of (state_key, delivery) for every final not yet acknowledged."""
     with state_lock:

@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 
 from strings import current_language, t
 
@@ -16,12 +17,13 @@ from runtime import (
     pending_batches, pending_batches_lock, pending_progress_lock,
     pending_progress_msg_ids,
     tenant_target, tenant_isolated, tenant_run_argv, tenant_file_outbox,
-    session_title_prompt_path, SESSION_TITLE_NOTE,
+    session_title_prompt_path, SESSION_TITLE_NOTE, MID_TURN_NOTE, latest_user_message_id,
 )
 from state_store import (
     _set_chat_language, add_usage, clear_pending_prompt, delegate_key,
     get_pending_delegator, get_session,
-    pending_deliveries, pop_delegate_request_id, reset_cost_warning_baseline,
+    pending_deliveries, pending_delivery_head, enqueue_pending_delivery,
+    advance_pending_delivery, pop_delegate_request_id, reset_cost_warning_baseline,
     record_title_turn, set_pending_delegator, title_reminder_for_next_turn,
     set_pending_delivery, set_pending_prompt, set_session,
 )
@@ -117,7 +119,7 @@ _delivering_keys = set()
 
 
 def _finish_delivery(state, state_key, delivery, ok):
-    set_pending_delivery(state, state_key, None)
+    advance_pending_delivery(state, state_key)
     text = delivery.get("text") or ""
     if not ok:
         text = t('chat_process_finish_delivery_1') + text
@@ -143,9 +145,11 @@ def deliver_pending_final(state, state_key, delivery):
             return False
         _delivering_keys.add(state_key)
     try:
+        if pending_delivery_head(state, state_key) != delivery:
+            return False
         chat_id, text = delivery.get("chat_id"), delivery.get("text")
         if chat_id is None or not isinstance(text, str):
-            set_pending_delivery(state, state_key, None)
+            advance_pending_delivery(state, state_key)
             return False
         parts = delivery.get("parts")
         if not isinstance(parts, list) or not parts:
@@ -537,6 +541,10 @@ def _deliver_turn_result(
         text_out = final_text if final_text is not None else t('chat_process_deliver_turn_result_4')
 
     progress_became_process_block = False
+    user_wrote_after_progress = (
+        ts["progress_msg_id"] is not None
+        and latest_user_message_id(telegram_chat_id) > ts["progress_msg_id"]
+    )
     if process_rich_text:
         if ts["progress_msg_id"] is not None:
             # Turn the live-progress message itself INTO the collapsible
@@ -557,7 +565,15 @@ def _deliver_turn_result(
         )
         if footer:
             final_payload = f"{final_payload}\n\n{footer}"
-    if ts["progress_msg_id"] is not None and not progress_became_process_block:
+    if ts["progress_msg_id"] is not None and not progress_became_process_block and user_wrote_after_progress:
+        try:
+            tg_call('deleteMessage', {
+                'chat_id': telegram_chat_id, 'message_id': ts["progress_msg_id"],
+            })
+        except Exception:
+            pass
+        edit_message_id = None
+    elif ts["progress_msg_id"] is not None and not progress_became_process_block:
         # Either there was no tool-call content at all (a plain
         # conversational turn), or there was but it already got absorbed
         # into the process block above -- either way, the live-progress
@@ -590,9 +606,10 @@ def _deliver_turn_result(
         "request_id": pop_delegate_request_id(state, chat_id) if delegated else None,
         "attempts": 0,
         "next_retry_at": time.time() + DELIVERY_FIRST_RETRY_S,
+        "delivery_id": uuid.uuid4().hex,
     }
-    set_pending_delivery(state, chat_id, delivery)
-    deliver_pending_final(state, chat_id, delivery)
+    if enqueue_pending_delivery(state, chat_id, delivery):
+        deliver_pending_final(state, chat_id, delivery)
 
     if not stopped:
         attachments = list(ts["written_files"])
@@ -1185,6 +1202,7 @@ def send_turn_to_chat_process(
             record["original_prompt"] = prompt
         else:
             _finalize_orphaned_progress_message(chat_id, output_chat_id or chat_id)
+            content.append({"type": "text", "text": MID_TURN_NOTE})
         record["last_activity"] = time.time()
         encoded = json.dumps(msg) + "\n"
         if new_turn:

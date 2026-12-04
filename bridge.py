@@ -43,6 +43,7 @@ from runtime import (
     tenant_file_outbox,
     TenantUnavailable, BRIDGE_ISOLATION, ensure_tenant, tenant_isolated, tenant_target,
     tenant_tool_json, state_lock,
+    remember_user_message,
 )
 from tenant_exchange import process_tenant_queue
 from tenant_delegate_exchange import process_tenant_delegate_queue
@@ -1283,6 +1284,7 @@ def main():
             with intake_lock:
                 refused = draining.is_set()
                 if not refused:
+                    remember_user_message(msg["chat"]["id"], msg["message_id"])
                     if urgent_stop:
                         # Messages still queued behind /stop are dropped, the
                         # same way /stop drops a pending debounce batch.

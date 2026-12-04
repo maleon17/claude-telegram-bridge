@@ -497,6 +497,19 @@ intake_active = set()
 attachment_statuses = {}
 pending_progress_msg_ids = {}
 pending_progress_lock = threading.Lock()
+latest_user_message_ids = {}
+latest_user_message_lock = threading.Lock()
+
+
+def remember_user_message(chat_id, message_id):
+    with latest_user_message_lock:
+        key = str(chat_id)
+        latest_user_message_ids[key] = max(message_id, latest_user_message_ids.get(key, 0))
+
+
+def latest_user_message_id(chat_id):
+    with latest_user_message_lock:
+        return latest_user_message_ids.get(str(chat_id), 0)
 # Mutable box so the restart-watcher background thread (see
 # _restart_watcher_loop) can read main()'s current getUpdates offset
 # without needing it passed in explicitly.
@@ -605,6 +618,9 @@ SESSION_TITLE_SECTION = """
 SESSION_TITLE_NOTE_OPEN = "<bridge-note>"
 SESSION_TITLE_REMINDER = "Проверь название сессии и обнови его, если тема изменилась или названия ещё нет."
 SESSION_TITLE_NOTE = SESSION_TITLE_NOTE_OPEN + SESSION_TITLE_REMINDER + "</bridge-note>"
+MID_TURN_NOTE = ("<bridge-note>Это сообщение пользователь отправил, пока ты ещё работал над предыдущим "
+                 "ответом; твоего ответа он на момент отправки не видел. Считай его продолжением своего "
+                 "предыдущего сообщения, а не реакцией на твой ответ. Не упоминай эту пометку.</bridge-note>")
 
 
 def with_session_title_guidance(text):
