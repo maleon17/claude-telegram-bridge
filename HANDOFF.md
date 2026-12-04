@@ -44,7 +44,9 @@ format in telegram-ai-core's README). There is no import-level coupling.
   of the request file name (`delegate-codex-<uuid>.json` here,
   `delegate-claude-<uuid>.json` from the Codex bridge's tool) and each bridge
   forwards only its own prefix; both bridges share one `queue/`, so otherwise
-  every task would run on both sides. The Codex bridge
+  every task would run on both sides. File-send requests follow the same rule: this
+  bridge's file MCP writes `claude-<uuid>.json` and this bridge takes only that prefix,
+  while the Codex bridge's plain `<uuid>.json` requests stay for it. The Codex bridge
   accepts a request only for a whitelisted id whose own account is `ready`,
   runs it in that person's isolated delegate runtime, posts the answer in its
   own chat and writes it where the acceptance said; the tool waits for that

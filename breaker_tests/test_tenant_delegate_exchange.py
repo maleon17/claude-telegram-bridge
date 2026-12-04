@@ -196,7 +196,7 @@ def watchers_do_not_eat_each_other():
         (exchange / part).mkdir(parents=True)
     (exchange / "outbox" / "f.txt").write_text("hello")
     file_id, delegate_id, junk = str(uuid.uuid4()), str(uuid.uuid4()), "junk.json"
-    (exchange / "queue" / f"{file_id}.json").write_text(json.dumps(
+    (exchange / "queue" / f"claude-{file_id}.json").write_text(json.dumps(
         {"path": str(exchange / "outbox" / "f.txt"), "caption": "c"}))
     (exchange / "queue" / f"delegate-codex-{delegate_id}.json").write_text(json.dumps({"text": "task"}))
     (exchange / "queue" / junk).write_text("{}")
@@ -211,7 +211,7 @@ def watchers_do_not_eat_each_other():
                                    lambda chat, path, caption: (sent.append(os.path.basename(path)), {"ok": True})[1], 10**6)
     assert sent == ["f.txt"], sent
     delegate_result = json.loads((exchange / "result" / f"delegate-codex-{delegate_id}.json").read_text())
-    file_result = json.loads((exchange / "result" / f"{file_id}.json").read_text())
+    file_result = json.loads((exchange / "result" / f"claude-{file_id}.json").read_text())
     assert delegate_result["ok"] is True and delegate_result["text"] == "answered"
     assert file_result["ok"] is True
     # Unknown names are left untouched by both watchers.

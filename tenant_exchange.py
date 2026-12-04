@@ -11,8 +11,8 @@ import uuid
 
 REQUEST_MAX_BYTES = 64 * 1024
 REQUESTS_PER_TENANT_PASS = 4
-UUID_JSON = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$")
-# Watchers share queue/: the file sender accepts only plain UUID names.
+UUID_JSON = re.compile(r"^claude-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$")
+# Watchers share queue/: the Claude file sender accepts only claude-prefixed UUID names.
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -40,7 +40,7 @@ def _unique_object(pairs):
 
 def _read_request(queue_fd, name):
     if not UUID_JSON.fullmatch(name):
-        raise ExchangeRefusal("Имя запроса должно быть UUID.json.")
+        raise ExchangeRefusal("Имя запроса должно быть claude-UUID.json.")
     fd = os.open(name, FILE_FLAGS, dir_fd=queue_fd)
     try:
         info = os.fstat(fd)

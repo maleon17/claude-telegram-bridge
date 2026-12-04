@@ -37,7 +37,7 @@ def main():
         return {"ok": True}
 
     def request(body, name=None):
-        name = name or f"{uuid.uuid4()}.json"
+        name = name or f"claude-{uuid.uuid4()}.json"
         path = exchange / "queue" / name
         path.write_bytes(body if isinstance(body, bytes) else json.dumps(body).encode())
         exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
@@ -57,6 +57,15 @@ def main():
     exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
     assert brokered.exists() and not (exchange / "result" / brokered.name).exists()
     brokered.unlink()
+    # Codex's plain UUID request belongs to its own watcher.
+    codex_name = f"{uuid.uuid4()}.json"
+    codex_request = exchange / "queue" / codex_name
+    codex_request.write_text(json.dumps({"path": str(payload)}))
+    count_before = len(calls)
+    exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
+    assert codex_request.exists() and not (exchange / "result" / codex_name).exists()
+    assert len(calls) == count_before
+    codex_request.unlink()
 
     # A private (0600) file copied into the outbox is made bridge-readable by the tool; symlinks are never followed.
     private = exchange / "outbox" / "private.bin"
@@ -112,14 +121,30 @@ def main():
     exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
     assert bad.exists() and not (exchange / "result" / bad.name).exists()
     bad.unlink()
+    for invalid_name in ("claude-..", "claude-not-a-uuid.json", "nested/claude-" + str(uuid.uuid4()) + ".json"):
+        queue_fd = exchange_io.open_exchange_dir(str(exchange), "queue")
+        try:
+            try:
+                exchange_io._read_request(queue_fd, invalid_name)
+                raise AssertionError("invalid request name accepted")
+            except exchange_io.ExchangeRefusal:
+                pass
+        finally:
+            os.close(queue_fd)
+        if "/" not in invalid_name:
+            invalid = exchange / "queue" / invalid_name
+            invalid.write_text(json.dumps({"path": str(payload)}))
+            exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
+            assert invalid.exists() and not (exchange / "result" / invalid_name).exists()
+            invalid.unlink()
     assert len(calls) == 1
     # A FIFO or symlink in the queue itself must never block or be followed.
-    fifo_name = f"{uuid.uuid4()}.json"
+    fifo_name = f"claude-{uuid.uuid4()}.json"
     os.mkfifo(exchange / "queue" / fifo_name)
     exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
     assert not (exchange / "queue" / fifo_name).exists()
     assert json.loads((exchange / "result" / fifo_name).read_text())["ok"] is False
-    link_name = f"{uuid.uuid4()}.json"
+    link_name = f"claude-{uuid.uuid4()}.json"
     (exchange / "queue" / link_name).symlink_to(outside)
     exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
     assert not (exchange / "queue" / link_name).exists()
@@ -128,7 +153,7 @@ def main():
     result = exchange / "result"
     result.rename(exchange / "result-hidden")
     (exchange / "result").symlink_to(TMP)
-    orphan = exchange / "queue" / f"{uuid.uuid4()}.json"
+    orphan = exchange / "queue" / f"claude-{uuid.uuid4()}.json"
     orphan.write_text(json.dumps({"path": str(payload)}))
     count_before = len(calls)
     exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
@@ -159,16 +184,29 @@ def main():
             runtime.ensure_tenant_control(tenant)
             assert runtime.FILE_SEND_AGENTS_MARKER not in Path(runtime.tenant_persona_path(tenant)).read_text()
 
-    # Isolated MCP uses exchange only and omits chat_id. Legacy request remains unchanged.
+    # Isolated MCP uses exchange only and omits chat_id; legacy storage retains chat_id.
     with patch.dict(os.environ, {"TENANT_EXCHANGE_DIR": str(exchange), "CHAT_ID": tenant}):
-        req_id = str(uuid.uuid4())
+        req_id = f"claude-{uuid.uuid4()}"
         mcp._write_request(req_id, int(tenant), str(payload), "")
         assert json.loads((exchange / "queue" / f"{req_id}.json").read_text()) == {
             "path": str(payload), "caption": ""}
+        (exchange / "queue" / f"{req_id}.json").unlink()
+        observed = []
+        def complete_send(_seconds):
+            names = [item.name for item in (exchange / "queue").iterdir()]
+            assert len(names) == 1 and exchange_io.UUID_JSON.fullmatch(names[0])
+            observed.extend(names)
+            exchange_io.process_tenant_queue(int(tenant), str(exchange), send, 32)
+        with patch.object(mcp.time, "sleep", side_effect=complete_send):
+            assert mcp._send_file(str(payload), "from MCP") == (True, "Файл отправлен.")
+        assert len(observed) == 1
+        assert not (exchange / "queue" / observed[0]).exists()
+        assert not (exchange / "result" / observed[0]).exists()
+        assert calls[-1][:3] == (int(tenant), "safe content", "from MCP")
     with patch.object(mcp, "QUEUE_DIR", TMP / "legacy-queue"), \
             patch.object(mcp, "RESULT_DIR", TMP / "legacy-result"), \
             patch.dict(os.environ, {"TENANT_EXCHANGE_DIR": ""}):
-        req_id = str(uuid.uuid4())
+        req_id = f"claude-{uuid.uuid4()}"
         mcp._write_request(req_id, int(tenant), str(payload), "")
         assert json.loads((mcp.QUEUE_DIR / f"{req_id}.json").read_text())["chat_id"] == int(tenant)
 

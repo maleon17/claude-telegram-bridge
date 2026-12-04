@@ -105,7 +105,7 @@ def _send_file(path, caption=""):
         return False, "Отклонено локально: подпись должна быть строкой."
 
     _share_with_bridge(path)
-    request_id = str(uuid.uuid4())
+    request_id = f"claude-{uuid.uuid4()}"
     result_path = _directories()[1] / f"{request_id}.json"
     try:
         _write_request(request_id, chat_id, path, caption)
